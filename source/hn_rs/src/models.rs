@@ -31,6 +31,9 @@ pub struct Item {
     pub kids: Vec<u64>,
     #[serde(default)]
     pub parent: Option<u64>,
+    /// poll の選択肢 (pollopt) の ID 列。poll 以外では空。
+    #[serde(default)]
+    pub parts: Vec<u64>,
     #[serde(default)]
     pub deleted: bool,
     #[serde(default)]

@@ -56,6 +56,72 @@ fn opt_str<'a>(args: &'a [String], name: &str, default: &'a str) -> &'a str {
     default
 }
 
+fn opt_f64(args: &[String], name: &str, default: f64) -> f64 {
+    for i in 0..args.len() {
+        if args[i] == name {
+            if let Some(v) = args.get(i + 1) {
+                if let Ok(n) = v.parse::<f64>() {
+                    return n;
+                }
+            }
+        }
+        if let Some(rest) = args[i].strip_prefix(&format!("{}=", name)) {
+            if let Ok(n) = rest.parse::<f64>() {
+                return n;
+            }
+        }
+    }
+    default
+}
+
+/// --translate <lang> があれば Translator を作る。--interval は送信間隔 (秒)。
+fn translator(args: &[String]) -> Option<crate::translate::Translator> {
+    for i in 0..args.len() {
+        if args[i] == "--translate" {
+            if let Some(lang) = args.get(i + 1) {
+                let interval = opt_f64(args, "--interval", 1.0);
+                let use_cache = !args.iter().any(|a| a == "--no-cache");
+                return Some(crate::translate::Translator::new(lang, interval, use_cache));
+            }
+        }
+        if let Some(lang) = args[i].strip_prefix("--translate=") {
+            let interval = opt_f64(args, "--interval", 1.0);
+            let use_cache = !args.iter().any(|a| a == "--no-cache");
+            return Some(crate::translate::Translator::new(lang, interval, use_cache));
+        }
+    }
+    None
+}
+
+/// --format json|md (既定 json)。それ以外はエラー。
+fn format_of(args: &[String]) -> &'static str {
+    let f = opt_str(args, "--format", "json");
+    match f {
+        "json" => "json",
+        "md" => "md",
+        _ => fail("--format は json か md を指定してください"),
+    }
+}
+
+/// results の各要素の title を順に訳し、title_translated を足す。
+fn translate_titles(results: &mut [Value], tr: &mut crate::translate::Translator) {
+    let titles: Vec<String> = results
+        .iter()
+        .map(|r| {
+            r.get("title")
+                .and_then(|t| t.as_str())
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect();
+    let translated = tr.translate_all(&titles);
+    for (r, t) in results.iter_mut().zip(translated) {
+        if let Some(obj) = r.as_object_mut() {
+            obj.insert("title_translated".to_string(), json!(t));
+        }
+    }
+}
+
 fn positional<'a>(args: &'a [String], skip_flags: &[&str]) -> Vec<&'a str> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -84,27 +150,108 @@ pub fn cmd_list(kind: &str, args: &[String]) {
     };
     let picked: Vec<u64> = ids.into_iter().take(limit).collect();
     let items = api::items_parallel(&picked);
-    let results: Vec<Value> = items
+    let mut results: Vec<Value> = items
         .iter()
         .flatten()
         .filter(|it| !it.deleted && !it.dead)
         .map(|it| it.to_summary())
         .collect();
-    print_ok(json!({"ok": true, "list": kind, "results": results}));
+    let mut out = json!({"ok": true, "list": kind, "results": []});
+    if let Some(mut tr) = translator(args) {
+        translate_titles(&mut results, &mut tr);
+        out["translation"] = json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
+    }
+    out["results"] = json!(results);
+    if format_of(args) == "md" {
+        let label = match kind {
+            "topstories" => "top",
+            "newstories" => "new",
+            "beststories" => "best",
+            "askstories" => "ask",
+            "showstories" => "show",
+            "jobstories" => "job",
+            _ => kind,
+        };
+        print!("{}", crate::md::list_md(&format!("Hacker News — {}", label), &results));
+    } else {
+        print_ok(out);
+    }
 }
 
-/// アイテムを1件、そのままに近い形で出す。
+fn tr_lang(args: &[String]) -> String {
+    opt_str(args, "--translate", "").to_string()
+}
+
+/// アイテムを1件、そのままに近い形で出す。--translate も他のコマンドと同様に使える。
 pub fn cmd_item(args: &[String]) {
-    let pos = positional(args, &[]);
+    let pos = positional(args, &["--translate", "--interval", "--format"]);
     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
         Some(n) => n,
         None => usage_fail("item", "<id>"),
     };
     match api::item(id) {
-        Ok(Some(it)) => print_ok(json!({"ok": true, "item": item_full(&it)})),
+        Ok(Some(it)) => {
+            let mut v = item_full(&it);
+            let mut options_v: Vec<Value> = if it.kind == "poll" {
+                poll_options(&it)
+            } else {
+                Vec::new()
+            };
+            let mut out = json!({"ok": true, "item": {}});
+            if let Some(mut tr) = translator(args) {
+                // 順序は read と同じ: 題名、本文、(poll なら) 選択肢
+                let mut texts = vec![
+                    v["title"].as_str().unwrap_or("").to_string(),
+                    v["text"].as_str().unwrap_or("").to_string(),
+                ];
+                for o in &options_v {
+                    texts.push(o["text"].as_str().unwrap_or("").to_string());
+                }
+                let translated = tr.translate_all(&texts);
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("title_translated".to_string(), json!(translated[0]));
+                    obj.insert("text_translated".to_string(), json!(translated[1]));
+                }
+                for (o, t) in options_v.iter_mut().zip(translated.iter().skip(2)) {
+                    if let Some(obj) = o.as_object_mut() {
+                        obj.insert("text_translated".to_string(), json!(t));
+                    }
+                }
+                out["translation"] = json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
+            }
+            if it.kind == "poll" {
+                v["options"] = json!(options_v);
+            }
+            out["item"] = v;
+            if format_of(args) == "md" {
+                print!("{}", crate::md::item_md(&out["item"]));
+            } else {
+                print_ok(out);
+            }
+        }
         Ok(None) => fail(&format!("アイテム {} は存在しません", id)),
         Err(e) => fail(&e),
     }
+}
+
+/// poll の選択肢 (parts) を解決する。並びは poll の宣言順、削除済み・dead は除く。
+/// score がそのまま得票数。
+fn poll_options(it: &Item) -> Vec<Value> {
+    if it.parts.is_empty() {
+        return Vec::new();
+    }
+    api::items_parallel(&it.parts)
+        .iter()
+        .flatten()
+        .filter(|o| !o.deleted && !o.dead)
+        .map(|o| {
+            json!({
+                "id": o.id,
+                "text": o.text.as_deref().map(html_to_text).unwrap_or_default(),
+                "score": o.score.unwrap_or(0),
+            })
+        })
+        .collect()
 }
 
 fn item_full(it: &Item) -> Value {
@@ -128,7 +275,7 @@ fn item_full(it: &Item) -> Value {
 /// スレッド (story + コメント木) を読む。
 /// コメントは深さつきの平らな列で返し、表示は受け取り側で組み立てる。
 pub fn cmd_read(args: &[String]) {
-    let pos = positional(args, &["--max-comments", "--depth"]);
+    let pos = positional(args, &["--max-comments", "--depth", "--translate", "--interval", "--format"]);
     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
         Some(n) => n,
         None => usage_fail("read", "<id> [--max-comments N] [--depth N]"),
@@ -183,22 +330,77 @@ pub fn cmd_read(args: &[String]) {
         }
     }
 
-    print_ok(json!({
+    let mut story_v = item_full(&root);
+    let mut options_v: Vec<Value> = if root.kind == "poll" {
+        poll_options(&root)
+    } else {
+        Vec::new()
+    };
+    let mut comments_v = comments;
+    let mut out = json!({
         "ok": true,
-        "story": item_full(&root),
-        "comments": comments,
-        "comment_count": comments_len(&comments),
+        "story": {},
+        "comments": [],
+        "comment_count": comments_v.len(),
         "truncated": truncated,
-    }));
-}
-
-fn comments_len(v: &[Value]) -> usize {
-    v.len()
+    });
+    if let Some(mut tr) = translator(args) {
+        // 順序: まずスレッドの題名、次に本文、(poll なら) 選択肢、最後にコメントを1件ずつ
+        let mut texts: Vec<String> = Vec::new();
+        texts.push(
+            story_v["title"].as_str().unwrap_or("").to_string(),
+        );
+        texts.push(story_v["text"].as_str().unwrap_or("").to_string());
+        for o in &options_v {
+            texts.push(o["text"].as_str().unwrap_or("").to_string());
+        }
+        for c in &comments_v {
+            texts.push(c["text"].as_str().unwrap_or("").to_string());
+        }
+        let translated = tr.translate_all(&texts);
+        if let Some(obj) = story_v.as_object_mut() {
+            obj.insert("title_translated".to_string(), json!(translated[0]));
+            obj.insert("text_translated".to_string(), json!(translated[1]));
+        }
+        let n_options = options_v.len();
+        for (o, t) in options_v
+            .iter_mut()
+            .zip(translated.iter().skip(2).take(n_options))
+        {
+            if let Some(obj) = o.as_object_mut() {
+                obj.insert("text_translated".to_string(), json!(t));
+            }
+        }
+        for (c, t) in comments_v
+            .iter_mut()
+            .zip(translated.iter().skip(2 + n_options))
+        {
+            if let Some(obj) = c.as_object_mut() {
+                obj.insert("text_translated".to_string(), json!(t));
+            }
+        }
+        out["translation"] =
+            json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
+    }
+    if root.kind == "poll" {
+        story_v["options"] = json!(options_v);
+    }
+    out["story"] = story_v;
+    out["comments"] = json!(comments_v);
+    if format_of(args) == "md" {
+        let story_ref = out["story"].clone();
+        print!(
+            "{}",
+            crate::md::read_md(&story_ref, &comments_v, truncated)
+        );
+    } else {
+        print_ok(out);
+    }
 }
 
 /// 検索 (Algolia)。--sort relevance (既定) | date。
 pub fn cmd_search(args: &[String]) {
-    let pos = positional(args, &["--limit", "--sort"]);
+    let pos = positional(args, &["--limit", "--sort", "--translate", "--interval", "--format"]);
     if pos.is_empty() {
         usage_fail("search", "<keyword> [--sort relevance|date] [--limit N]");
     }
@@ -213,18 +415,34 @@ pub fn cmd_search(args: &[String]) {
         Err(e) => fail(&e),
     };
     let items = api::items_parallel(&ids);
-    let results: Vec<Value> = items
+    let mut results: Vec<Value> = items
         .iter()
         .flatten()
         .filter(|it| !it.deleted && !it.dead)
         .map(|it| it.to_summary())
         .collect();
-    print_ok(json!({"ok": true, "backend": "algolia", "sort": sort, "results": results}));
+    let mut out = json!({"ok": true, "backend": "algolia", "sort": sort, "results": []});
+    if let Some(mut tr) = translator(args) {
+        translate_titles(&mut results, &mut tr);
+        out["translation"] = json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
+    }
+    out["results"] = json!(results);
+    if format_of(args) == "md" {
+        print!(
+            "{}",
+            crate::md::list_md(
+                &format!("Hacker News — search: {} ({})", keyword, sort),
+                &results
+            )
+        );
+    } else {
+        print_ok(out);
+    }
 }
 
 /// export: read と同じ内容をアーカイブ向けの形で出す (フィールド名を汎用化)。
 pub fn cmd_export(args: &[String]) {
-    let pos = positional(args, &["--max-comments"]);
+    let pos = positional(args, &["--max-comments", "--translate", "--interval", "--format"]);
     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
         Some(n) => n,
         None => usage_fail("export", "<id> [--max-comments N]"),
@@ -279,7 +497,7 @@ pub fn cmd_export(args: &[String]) {
             "body_raw": it.text.as_deref().map(html_to_text).unwrap_or_default(),
         }));
     }
-    print_ok(json!({
+    let mut out = json!({
         "ok": true,
         "source": root.hn_url(),
         "thread": {
@@ -289,8 +507,55 @@ pub fn cmd_export(args: &[String]) {
             "board_name": "hackernews",
             "created_at": root.time.map(iso_jst).unwrap_or_default(),
         },
-        "posts": posts,
-    }));
+        "posts": [],
+    });
+    if let Some(mut tr) = translator(args) {
+        // 順序: 題名、本文、コメントの順にキューへ
+        let mut texts: Vec<String> = Vec::new();
+        texts.push(root.title.clone().unwrap_or_default());
+        for p in &posts {
+            texts.push(p["body_raw"].as_str().unwrap_or("").to_string());
+        }
+        let translated = tr.translate_all(&texts);
+        if let Some(obj) = posts[0].as_object_mut() {
+            obj.insert("title_translated".to_string(), json!(translated[0]));
+        }
+        for (p, t) in posts.iter_mut().zip(translated.iter().skip(1)) {
+            if let Some(obj) = p.as_object_mut() {
+                obj.insert("body_translated".to_string(), json!(t));
+            }
+        }
+        out["translation"] =
+            json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
+    }
+    out["posts"] = json!(posts);
+    if format_of(args) == "md" {
+        // export の posts を read と同じ形に寄せてから整形する
+        let mut story_v = item_full(&root);
+        if let Some(obj) = story_v.as_object_mut() {
+            if let Some(t) = posts[0].get("title_translated") {
+                obj.insert("title_translated".to_string(), t.clone());
+            }
+            if let Some(t) = posts[0].get("body_translated") {
+                obj.insert("text_translated".to_string(), t.clone());
+            }
+        }
+        let comments_v: Vec<Value> = posts[1..]
+            .iter()
+            .map(|p| {
+                json!({
+                    "by": p["author_name_display"],
+                    "depth": p["depth"],
+                    "posted_at": p["posted_at"],
+                    "text": p["body_raw"],
+                    "text_translated": p.get("body_translated").cloned().unwrap_or(json!("")),
+                })
+            })
+            .collect();
+        print!("{}", crate::md::read_md(&story_v, &comments_v, false));
+    } else {
+        print_ok(out);
+    }
 }
 
 pub fn dispatch(argv: &[String]) {

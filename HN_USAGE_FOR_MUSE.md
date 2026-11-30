@@ -90,8 +90,14 @@ hn_rs read <id> [--max-comments N] [--depth N]
   `depth` to render the tree. `parent` is the item each comment replies to.
 - Comment `text` is already converted from HTML to plain text: paragraphs
   become blank lines, links appear as `text (URL)`, entities are decoded.
+  Code blocks (`<pre><code>`) are wrapped in ``` fences so they stay
+  recognizable as code.
 - Deleted/dead comments are omitted, but their children are still included
   (same as the site).
+- If the story is a **poll**, `story` also carries `"options"`:
+  `[{"id": ..., "text": <choice>, "score": <votes>}, ...]` in the poll's
+  declared order (a pollopt's score is its vote count). In `md` they
+  render as a `## Options` list between the story text and the comments.
 - `truncated: true` means `--max-comments` or `--depth` cut the tree;
   raise the limits and re-run if you need the rest.
 - Fetching is parallel, but a large thread (hundreds of comments) still
@@ -105,6 +111,8 @@ hn_rs item <id>
 
 Returns `{"ok": true, "item": {...}}` with the same fields as `story`
 above (works for comments and jobs too). A nonexistent ID is an error.
+For a poll, the item also carries the resolved `"options"` (same shape
+as in `read`).
 
 ### 3.4 search — search past stories (Algolia)
 
@@ -145,7 +153,78 @@ Same thread as `read`, reshaped for archiving:
 `posts[0]` (num 0) is the story itself; comments follow with `num`
 starting at 1, each carrying its `depth` and `reply_to` (parent item ID).
 
-## 4. Working patterns
+## 4. Output format (`--format`)
+
+All commands accept `--format json|md` (default `json`).
+
+- `json`: the envelope format described in §2–§3.
+- `md`: the **same fetched (and, if requested, translated) data** rendered
+  as human-readable Markdown instead of JSON. There is no `{"ok": ...}`
+  envelope in this mode; errors still go to stderr as JSON with exit 1.
+  - Lists/search: a numbered list of linked titles with by/score/comments
+    lines. When a title was translated, the translation is the link text
+    and the original title is noted under it as `原題: ...`.
+  - `read`/`export`: `# <title>`, a metadata block, the story text, then
+    `## Comments` as a nested bullet list indented by depth. Translated
+    text is preferred over the original when present.
+  - `item`: heading + metadata + text.
+  - In list links, `\`, `[`, `]` in titles are backslash-escaped and
+    spaces/parentheses in link URLs are percent-encoded, so titles like
+    `... [video]` and URLs with `(...)` do not break the link syntax.
+    Comment bodies are passed through as-is on purpose (quotes and code
+    fences keep their meaning).
+
+## 5. Translation (`--translate`)
+
+List, `search`, `read`, `export`, and `item` accept:
+
+```
+--translate <lang>    e.g. zh-TW, ja, en
+--interval <seconds>  pause between translation requests (default 1.0)
+```
+
+Behavior:
+
+- Translation uses the free Google Translate endpoint
+  (`translate.googleapis.com/translate_a/single?client=gtx`), the same
+  method as the togetter reader. Source language is auto-detected.
+- Requests are **queued and sent one at a time, in order**, with the
+  interval between sends. For `read`/`export` the order is: story title
+  first, then the story text, then (for a poll) its options, then
+  comments one by one in display order.
+- A failed request (HTTP 429, HTTP error, disconnect) is retried up to
+  **5 times** with doubling waits. If it still fails, that item's
+  translated field is left empty and the rest continues — translation
+  problems never fail the whole command.
+- Identical texts are translated only once. The cache is also kept on
+  disk: `$XDG_CACHE_HOME/hn_rs/translate_<lang>.jsonl` (or
+  `~/.cache/hn_rs/...`), one `{"src": ..., "dst": ...}` JSON object per
+  line, appended as each translation succeeds and loaded at startup.
+  Failed items are never written. `--no-cache` disables reading and
+  writing the file. The summary counts file/memory hits as `cache_hits`.
+- Long texts are split at paragraph/sentence boundaries so that each
+  request's URL-encoded length stays within 3000 characters (counted
+  after percent-encoding, so non-English text is split sooner), then
+  rejoined.
+- Code blocks (``` fences) are never sent for translation; they pass
+  through unchanged. In prose, URLs are replaced by sentinel markers
+  (private-use-area characters around an index) before sending and
+  restored afterwards, so links cannot be mangled. If a marker is lost
+  in a returned chunk, that chunk is kept in the original language
+  instead of risking a broken URL.
+- Progress is printed to **stderr** (`[翻訳] n/total 件 完了 ...`), so
+  stdout stays clean JSON.
+- Output gains `title_translated` (lists/search/story), `text_translated`
+  (story and each comment in `read`), or `body_translated` (each post in
+  `export`), plus a top-level summary:
+  `"translation": {"lang": "zh-TW", "translated": 12, "failed": 1, "cache_hits": 3}`.
+- Expect it to be slow by design: with the default 1-second interval,
+  a 100-comment thread takes at least ~100 seconds of translation time,
+  plus retry waits when the endpoint rate-limits. The endpoint is
+  rate-sensitive; sustained heavy use from one IP can be refused
+  (HTTP 429) for a while.
+
+## 6. Working patterns
 
 - **Catch up on the front page**: `top --limit 30`, then `read <id>` for
   the stories that matter.

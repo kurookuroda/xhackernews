@@ -51,33 +51,53 @@ fn has_proxy_env() -> bool {
 }
 
 fn get_json(url: &str) -> ApiResult<Value> {
+    match fetch_json_status(url) {
+        Ok(v) => Ok(v),
+        Err(FetchError::Status(code)) => Err(format!(
+            "リクエストに失敗しました: {} (HTTP {})",
+            url, code
+        )),
+        Err(FetchError::Transport(e)) => Err(e),
+    }
+}
+
+/// HTTP の失敗を「ステータスコード」と「輸送エラー」に分けて返す版。
+/// 翻訳のように再試行方針を呼び出し側で決めたい場合に使う。
+pub enum FetchError {
+    Status(u16),
+    Transport(String),
+}
+
+pub fn fetch_json_status(url: &str) -> Result<Value, FetchError> {
     // まず通常経路 (プロキシ設定があればプロキシ経由)。
     // 輸送エラーなら、プロキシ設定がある環境では直接接続も試す。
     match get_json_with(&agent(), url) {
         Ok(v) => Ok(v),
+        Err(FetchError::Status(code)) => Err(FetchError::Status(code)),
         Err(e) => {
             if has_proxy_env() {
                 match get_json_with(&agent_direct(), url) {
                     Ok(v) => Ok(v),
+                    Err(FetchError::Status(code)) => Err(FetchError::Status(code)),
                     Err(_) => Err(e),
                 }
             } else {
-                // 一過性の切断に備えて1回だけ再試行
-                get_json_with(&agent(), url).map_err(|_| e)
+                Err(e)
             }
         }
     }
 }
 
-fn get_json_with(agent: &ureq::Agent, url: &str) -> ApiResult<Value> {
-    let resp = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("リクエストに失敗しました: {} ({})", url, e))?;
+fn get_json_with(agent: &ureq::Agent, url: &str) -> Result<Value, FetchError> {
+    let resp = agent.get(url).call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => FetchError::Status(code),
+        t => FetchError::Transport(format!("リクエストに失敗しました: {} ({})", url, t)),
+    })?;
     let body = resp
         .into_string()
-        .map_err(|e| format!("応答の読み取りに失敗しました: {}", e))?;
-    serde_json::from_str(&body).map_err(|e| format!("JSON の解析に失敗しました: {}", e))
+        .map_err(|e| FetchError::Transport(format!("応答の読み取りに失敗しました: {}", e)))?;
+    serde_json::from_str(&body)
+        .map_err(|e| FetchError::Transport(format!("JSON の解析に失敗しました: {}", e)))
 }
 
 /// 一覧 (topstories / newstories / beststories / askstories / showstories / jobstories) の ID 列。
