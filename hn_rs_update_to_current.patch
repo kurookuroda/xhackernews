@@ -1,0 +1,1711 @@
+diff --git a/HN_USAGE_FOR_MUSE.md b/HN_USAGE_FOR_MUSE.md
+index 7e273b3..d9ffd2b 100644
+--- a/HN_USAGE_FOR_MUSE.md
++++ b/HN_USAGE_FOR_MUSE.md
+@@ -90,8 +90,14 @@ hn_rs read <id> [--max-comments N] [--depth N]
+   `depth` to render the tree. `parent` is the item each comment replies to.
+ - Comment `text` is already converted from HTML to plain text: paragraphs
+   become blank lines, links appear as `text (URL)`, entities are decoded.
++  Code blocks (`<pre><code>`) are wrapped in ``` fences so they stay
++  recognizable as code.
+ - Deleted/dead comments are omitted, but their children are still included
+   (same as the site).
++- If the story is a **poll**, `story` also carries `"options"`:
++  `[{"id": ..., "text": <choice>, "score": <votes>}, ...]` in the poll's
++  declared order (a pollopt's score is its vote count). In `md` they
++  render as a `## Options` list between the story text and the comments.
+ - `truncated: true` means `--max-comments` or `--depth` cut the tree;
+   raise the limits and re-run if you need the rest.
+ - Fetching is parallel, but a large thread (hundreds of comments) still
+@@ -105,6 +111,8 @@ hn_rs item <id>
+ 
+ Returns `{"ok": true, "item": {...}}` with the same fields as `story`
+ above (works for comments and jobs too). A nonexistent ID is an error.
++For a poll, the item also carries the resolved `"options"` (same shape
++as in `read`).
+ 
+ ### 3.4 search — search past stories (Algolia)
+ 
+@@ -145,7 +153,78 @@ Same thread as `read`, reshaped for archiving:
+ `posts[0]` (num 0) is the story itself; comments follow with `num`
+ starting at 1, each carrying its `depth` and `reply_to` (parent item ID).
+ 
+-## 4. Working patterns
++## 4. Output format (`--format`)
++
++All commands accept `--format json|md` (default `json`).
++
++- `json`: the envelope format described in §2–§3.
++- `md`: the **same fetched (and, if requested, translated) data** rendered
++  as human-readable Markdown instead of JSON. There is no `{"ok": ...}`
++  envelope in this mode; errors still go to stderr as JSON with exit 1.
++  - Lists/search: a numbered list of linked titles with by/score/comments
++    lines. When a title was translated, the translation is the link text
++    and the original title is noted under it as `原題: ...`.
++  - `read`/`export`: `# <title>`, a metadata block, the story text, then
++    `## Comments` as a nested bullet list indented by depth. Translated
++    text is preferred over the original when present.
++  - `item`: heading + metadata + text.
++  - In list links, `\`, `[`, `]` in titles are backslash-escaped and
++    spaces/parentheses in link URLs are percent-encoded, so titles like
++    `... [video]` and URLs with `(...)` do not break the link syntax.
++    Comment bodies are passed through as-is on purpose (quotes and code
++    fences keep their meaning).
++
++## 5. Translation (`--translate`)
++
++List, `search`, `read`, `export`, and `item` accept:
++
++```
++--translate <lang>    e.g. zh-TW, ja, en
++--interval <seconds>  pause between translation requests (default 1.0)
++```
++
++Behavior:
++
++- Translation uses the free Google Translate endpoint
++  (`translate.googleapis.com/translate_a/single?client=gtx`), the same
++  method as the togetter reader. Source language is auto-detected.
++- Requests are **queued and sent one at a time, in order**, with the
++  interval between sends. For `read`/`export` the order is: story title
++  first, then the story text, then (for a poll) its options, then
++  comments one by one in display order.
++- A failed request (HTTP 429, HTTP error, disconnect) is retried up to
++  **5 times** with doubling waits. If it still fails, that item's
++  translated field is left empty and the rest continues — translation
++  problems never fail the whole command.
++- Identical texts are translated only once. The cache is also kept on
++  disk: `$XDG_CACHE_HOME/hn_rs/translate_<lang>.jsonl` (or
++  `~/.cache/hn_rs/...`), one `{"src": ..., "dst": ...}` JSON object per
++  line, appended as each translation succeeds and loaded at startup.
++  Failed items are never written. `--no-cache` disables reading and
++  writing the file. The summary counts file/memory hits as `cache_hits`.
++- Long texts are split at paragraph/sentence boundaries so that each
++  request's URL-encoded length stays within 3000 characters (counted
++  after percent-encoding, so non-English text is split sooner), then
++  rejoined.
++- Code blocks (``` fences) are never sent for translation; they pass
++  through unchanged. In prose, URLs are replaced by sentinel markers
++  (private-use-area characters around an index) before sending and
++  restored afterwards, so links cannot be mangled. If a marker is lost
++  in a returned chunk, that chunk is kept in the original language
++  instead of risking a broken URL.
++- Progress is printed to **stderr** (`[翻訳] n/total 件 完了 ...`), so
++  stdout stays clean JSON.
++- Output gains `title_translated` (lists/search/story), `text_translated`
++  (story and each comment in `read`), or `body_translated` (each post in
++  `export`), plus a top-level summary:
++  `"translation": {"lang": "zh-TW", "translated": 12, "failed": 1, "cache_hits": 3}`.
++- Expect it to be slow by design: with the default 1-second interval,
++  a 100-comment thread takes at least ~100 seconds of translation time,
++  plus retry waits when the endpoint rate-limits. The endpoint is
++  rate-sensitive; sustained heavy use from one IP can be refused
++  (HTTP 429) for a while.
++
++## 6. Working patterns
+ 
+ - **Catch up on the front page**: `top --limit 30`, then `read <id>` for
+   the stories that matter.
+diff --git a/source/HN_USAGE_FOR_MUSE.md b/source/HN_USAGE_FOR_MUSE.md
+index 7e273b3..d9ffd2b 100644
+--- a/source/HN_USAGE_FOR_MUSE.md
++++ b/source/HN_USAGE_FOR_MUSE.md
+@@ -90,8 +90,14 @@ hn_rs read <id> [--max-comments N] [--depth N]
+   `depth` to render the tree. `parent` is the item each comment replies to.
+ - Comment `text` is already converted from HTML to plain text: paragraphs
+   become blank lines, links appear as `text (URL)`, entities are decoded.
++  Code blocks (`<pre><code>`) are wrapped in ``` fences so they stay
++  recognizable as code.
+ - Deleted/dead comments are omitted, but their children are still included
+   (same as the site).
++- If the story is a **poll**, `story` also carries `"options"`:
++  `[{"id": ..., "text": <choice>, "score": <votes>}, ...]` in the poll's
++  declared order (a pollopt's score is its vote count). In `md` they
++  render as a `## Options` list between the story text and the comments.
+ - `truncated: true` means `--max-comments` or `--depth` cut the tree;
+   raise the limits and re-run if you need the rest.
+ - Fetching is parallel, but a large thread (hundreds of comments) still
+@@ -105,6 +111,8 @@ hn_rs item <id>
+ 
+ Returns `{"ok": true, "item": {...}}` with the same fields as `story`
+ above (works for comments and jobs too). A nonexistent ID is an error.
++For a poll, the item also carries the resolved `"options"` (same shape
++as in `read`).
+ 
+ ### 3.4 search — search past stories (Algolia)
+ 
+@@ -145,7 +153,78 @@ Same thread as `read`, reshaped for archiving:
+ `posts[0]` (num 0) is the story itself; comments follow with `num`
+ starting at 1, each carrying its `depth` and `reply_to` (parent item ID).
+ 
+-## 4. Working patterns
++## 4. Output format (`--format`)
++
++All commands accept `--format json|md` (default `json`).
++
++- `json`: the envelope format described in §2–§3.
++- `md`: the **same fetched (and, if requested, translated) data** rendered
++  as human-readable Markdown instead of JSON. There is no `{"ok": ...}`
++  envelope in this mode; errors still go to stderr as JSON with exit 1.
++  - Lists/search: a numbered list of linked titles with by/score/comments
++    lines. When a title was translated, the translation is the link text
++    and the original title is noted under it as `原題: ...`.
++  - `read`/`export`: `# <title>`, a metadata block, the story text, then
++    `## Comments` as a nested bullet list indented by depth. Translated
++    text is preferred over the original when present.
++  - `item`: heading + metadata + text.
++  - In list links, `\`, `[`, `]` in titles are backslash-escaped and
++    spaces/parentheses in link URLs are percent-encoded, so titles like
++    `... [video]` and URLs with `(...)` do not break the link syntax.
++    Comment bodies are passed through as-is on purpose (quotes and code
++    fences keep their meaning).
++
++## 5. Translation (`--translate`)
++
++List, `search`, `read`, `export`, and `item` accept:
++
++```
++--translate <lang>    e.g. zh-TW, ja, en
++--interval <seconds>  pause between translation requests (default 1.0)
++```
++
++Behavior:
++
++- Translation uses the free Google Translate endpoint
++  (`translate.googleapis.com/translate_a/single?client=gtx`), the same
++  method as the togetter reader. Source language is auto-detected.
++- Requests are **queued and sent one at a time, in order**, with the
++  interval between sends. For `read`/`export` the order is: story title
++  first, then the story text, then (for a poll) its options, then
++  comments one by one in display order.
++- A failed request (HTTP 429, HTTP error, disconnect) is retried up to
++  **5 times** with doubling waits. If it still fails, that item's
++  translated field is left empty and the rest continues — translation
++  problems never fail the whole command.
++- Identical texts are translated only once. The cache is also kept on
++  disk: `$XDG_CACHE_HOME/hn_rs/translate_<lang>.jsonl` (or
++  `~/.cache/hn_rs/...`), one `{"src": ..., "dst": ...}` JSON object per
++  line, appended as each translation succeeds and loaded at startup.
++  Failed items are never written. `--no-cache` disables reading and
++  writing the file. The summary counts file/memory hits as `cache_hits`.
++- Long texts are split at paragraph/sentence boundaries so that each
++  request's URL-encoded length stays within 3000 characters (counted
++  after percent-encoding, so non-English text is split sooner), then
++  rejoined.
++- Code blocks (``` fences) are never sent for translation; they pass
++  through unchanged. In prose, URLs are replaced by sentinel markers
++  (private-use-area characters around an index) before sending and
++  restored afterwards, so links cannot be mangled. If a marker is lost
++  in a returned chunk, that chunk is kept in the original language
++  instead of risking a broken URL.
++- Progress is printed to **stderr** (`[翻訳] n/total 件 完了 ...`), so
++  stdout stays clean JSON.
++- Output gains `title_translated` (lists/search/story), `text_translated`
++  (story and each comment in `read`), or `body_translated` (each post in
++  `export`), plus a top-level summary:
++  `"translation": {"lang": "zh-TW", "translated": 12, "failed": 1, "cache_hits": 3}`.
++- Expect it to be slow by design: with the default 1-second interval,
++  a 100-comment thread takes at least ~100 seconds of translation time,
++  plus retry waits when the endpoint rate-limits. The endpoint is
++  rate-sensitive; sustained heavy use from one IP can be refused
++  (HTTP 429) for a while.
++
++## 6. Working patterns
+ 
+ - **Catch up on the front page**: `top --limit 30`, then `read <id>` for
+   the stories that matter.
+diff --git a/source/hn_rs/src/api.rs b/source/hn_rs/src/api.rs
+index fa70ca1..fd17dce 100644
+--- a/source/hn_rs/src/api.rs
++++ b/source/hn_rs/src/api.rs
+@@ -51,33 +51,53 @@ fn has_proxy_env() -> bool {
+ }
+ 
+ fn get_json(url: &str) -> ApiResult<Value> {
++    match fetch_json_status(url) {
++        Ok(v) => Ok(v),
++        Err(FetchError::Status(code)) => Err(format!(
++            "リクエストに失敗しました: {} (HTTP {})",
++            url, code
++        )),
++        Err(FetchError::Transport(e)) => Err(e),
++    }
++}
++
++/// HTTP の失敗を「ステータスコード」と「輸送エラー」に分けて返す版。
++/// 翻訳のように再試行方針を呼び出し側で決めたい場合に使う。
++pub enum FetchError {
++    Status(u16),
++    Transport(String),
++}
++
++pub fn fetch_json_status(url: &str) -> Result<Value, FetchError> {
+     // まず通常経路 (プロキシ設定があればプロキシ経由)。
+     // 輸送エラーなら、プロキシ設定がある環境では直接接続も試す。
+     match get_json_with(&agent(), url) {
+         Ok(v) => Ok(v),
++        Err(FetchError::Status(code)) => Err(FetchError::Status(code)),
+         Err(e) => {
+             if has_proxy_env() {
+                 match get_json_with(&agent_direct(), url) {
+                     Ok(v) => Ok(v),
++                    Err(FetchError::Status(code)) => Err(FetchError::Status(code)),
+                     Err(_) => Err(e),
+                 }
+             } else {
+-                // 一過性の切断に備えて1回だけ再試行
+-                get_json_with(&agent(), url).map_err(|_| e)
++                Err(e)
+             }
+         }
+     }
+ }
+ 
+-fn get_json_with(agent: &ureq::Agent, url: &str) -> ApiResult<Value> {
+-    let resp = agent
+-        .get(url)
+-        .call()
+-        .map_err(|e| format!("リクエストに失敗しました: {} ({})", url, e))?;
++fn get_json_with(agent: &ureq::Agent, url: &str) -> Result<Value, FetchError> {
++    let resp = agent.get(url).call().map_err(|e| match e {
++        ureq::Error::Status(code, _) => FetchError::Status(code),
++        t => FetchError::Transport(format!("リクエストに失敗しました: {} ({})", url, t)),
++    })?;
+     let body = resp
+         .into_string()
+-        .map_err(|e| format!("応答の読み取りに失敗しました: {}", e))?;
+-    serde_json::from_str(&body).map_err(|e| format!("JSON の解析に失敗しました: {}", e))
++        .map_err(|e| FetchError::Transport(format!("応答の読み取りに失敗しました: {}", e)))?;
++    serde_json::from_str(&body)
++        .map_err(|e| FetchError::Transport(format!("JSON の解析に失敗しました: {}", e)))
+ }
+ 
+ /// 一覧 (topstories / newstories / beststories / askstories / showstories / jobstories) の ID 列。
+diff --git a/source/hn_rs/src/cli.rs b/source/hn_rs/src/cli.rs
+index 1dee8fb..036b8af 100644
+--- a/source/hn_rs/src/cli.rs
++++ b/source/hn_rs/src/cli.rs
+@@ -56,6 +56,72 @@ fn opt_str<'a>(args: &'a [String], name: &str, default: &'a str) -> &'a str {
+     default
+ }
+ 
++fn opt_f64(args: &[String], name: &str, default: f64) -> f64 {
++    for i in 0..args.len() {
++        if args[i] == name {
++            if let Some(v) = args.get(i + 1) {
++                if let Ok(n) = v.parse::<f64>() {
++                    return n;
++                }
++            }
++        }
++        if let Some(rest) = args[i].strip_prefix(&format!("{}=", name)) {
++            if let Ok(n) = rest.parse::<f64>() {
++                return n;
++            }
++        }
++    }
++    default
++}
++
++/// --translate <lang> があれば Translator を作る。--interval は送信間隔 (秒)。
++fn translator(args: &[String]) -> Option<crate::translate::Translator> {
++    for i in 0..args.len() {
++        if args[i] == "--translate" {
++            if let Some(lang) = args.get(i + 1) {
++                let interval = opt_f64(args, "--interval", 1.0);
++                let use_cache = !args.iter().any(|a| a == "--no-cache");
++                return Some(crate::translate::Translator::new(lang, interval, use_cache));
++            }
++        }
++        if let Some(lang) = args[i].strip_prefix("--translate=") {
++            let interval = opt_f64(args, "--interval", 1.0);
++            let use_cache = !args.iter().any(|a| a == "--no-cache");
++            return Some(crate::translate::Translator::new(lang, interval, use_cache));
++        }
++    }
++    None
++}
++
++/// --format json|md (既定 json)。それ以外はエラー。
++fn format_of(args: &[String]) -> &'static str {
++    let f = opt_str(args, "--format", "json");
++    match f {
++        "json" => "json",
++        "md" => "md",
++        _ => fail("--format は json か md を指定してください"),
++    }
++}
++
++/// results の各要素の title を順に訳し、title_translated を足す。
++fn translate_titles(results: &mut [Value], tr: &mut crate::translate::Translator) {
++    let titles: Vec<String> = results
++        .iter()
++        .map(|r| {
++            r.get("title")
++                .and_then(|t| t.as_str())
++                .unwrap_or("")
++                .to_string()
++        })
++        .collect();
++    let translated = tr.translate_all(&titles);
++    for (r, t) in results.iter_mut().zip(translated) {
++        if let Some(obj) = r.as_object_mut() {
++            obj.insert("title_translated".to_string(), json!(t));
++        }
++    }
++}
++
+ fn positional<'a>(args: &'a [String], skip_flags: &[&str]) -> Vec<&'a str> {
+     let mut out = Vec::new();
+     let mut i = 0;
+@@ -84,29 +150,110 @@ pub fn cmd_list(kind: &str, args: &[String]) {
+     };
+     let picked: Vec<u64> = ids.into_iter().take(limit).collect();
+     let items = api::items_parallel(&picked);
+-    let results: Vec<Value> = items
++    let mut results: Vec<Value> = items
+         .iter()
+         .flatten()
+         .filter(|it| !it.deleted && !it.dead)
+         .map(|it| it.to_summary())
+         .collect();
+-    print_ok(json!({"ok": true, "list": kind, "results": results}));
++    let mut out = json!({"ok": true, "list": kind, "results": []});
++    if let Some(mut tr) = translator(args) {
++        translate_titles(&mut results, &mut tr);
++        out["translation"] = json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
++    }
++    out["results"] = json!(results);
++    if format_of(args) == "md" {
++        let label = match kind {
++            "topstories" => "top",
++            "newstories" => "new",
++            "beststories" => "best",
++            "askstories" => "ask",
++            "showstories" => "show",
++            "jobstories" => "job",
++            _ => kind,
++        };
++        print!("{}", crate::md::list_md(&format!("Hacker News — {}", label), &results));
++    } else {
++        print_ok(out);
++    }
++}
++
++fn tr_lang(args: &[String]) -> String {
++    opt_str(args, "--translate", "").to_string()
+ }
+ 
+-/// アイテムを1件、そのままに近い形で出す。
++/// アイテムを1件、そのままに近い形で出す。--translate も他のコマンドと同様に使える。
+ pub fn cmd_item(args: &[String]) {
+-    let pos = positional(args, &[]);
++    let pos = positional(args, &["--translate", "--interval", "--format"]);
+     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
+         Some(n) => n,
+         None => usage_fail("item", "<id>"),
+     };
+     match api::item(id) {
+-        Ok(Some(it)) => print_ok(json!({"ok": true, "item": item_full(&it)})),
++        Ok(Some(it)) => {
++            let mut v = item_full(&it);
++            let mut options_v: Vec<Value> = if it.kind == "poll" {
++                poll_options(&it)
++            } else {
++                Vec::new()
++            };
++            let mut out = json!({"ok": true, "item": {}});
++            if let Some(mut tr) = translator(args) {
++                // 順序は read と同じ: 題名、本文、(poll なら) 選択肢
++                let mut texts = vec![
++                    v["title"].as_str().unwrap_or("").to_string(),
++                    v["text"].as_str().unwrap_or("").to_string(),
++                ];
++                for o in &options_v {
++                    texts.push(o["text"].as_str().unwrap_or("").to_string());
++                }
++                let translated = tr.translate_all(&texts);
++                if let Some(obj) = v.as_object_mut() {
++                    obj.insert("title_translated".to_string(), json!(translated[0]));
++                    obj.insert("text_translated".to_string(), json!(translated[1]));
++                }
++                for (o, t) in options_v.iter_mut().zip(translated.iter().skip(2)) {
++                    if let Some(obj) = o.as_object_mut() {
++                        obj.insert("text_translated".to_string(), json!(t));
++                    }
++                }
++                out["translation"] = json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
++            }
++            if it.kind == "poll" {
++                v["options"] = json!(options_v);
++            }
++            out["item"] = v;
++            if format_of(args) == "md" {
++                print!("{}", crate::md::item_md(&out["item"]));
++            } else {
++                print_ok(out);
++            }
++        }
+         Ok(None) => fail(&format!("アイテム {} は存在しません", id)),
+         Err(e) => fail(&e),
+     }
+ }
+ 
++/// poll の選択肢 (parts) を解決する。並びは poll の宣言順、削除済み・dead は除く。
++/// score がそのまま得票数。
++fn poll_options(it: &Item) -> Vec<Value> {
++    if it.parts.is_empty() {
++        return Vec::new();
++    }
++    api::items_parallel(&it.parts)
++        .iter()
++        .flatten()
++        .filter(|o| !o.deleted && !o.dead)
++        .map(|o| {
++            json!({
++                "id": o.id,
++                "text": o.text.as_deref().map(html_to_text).unwrap_or_default(),
++                "score": o.score.unwrap_or(0),
++            })
++        })
++        .collect()
++}
++
+ fn item_full(it: &Item) -> Value {
+     json!({
+         "id": it.id,
+@@ -128,7 +275,7 @@ fn item_full(it: &Item) -> Value {
+ /// スレッド (story + コメント木) を読む。
+ /// コメントは深さつきの平らな列で返し、表示は受け取り側で組み立てる。
+ pub fn cmd_read(args: &[String]) {
+-    let pos = positional(args, &["--max-comments", "--depth"]);
++    let pos = positional(args, &["--max-comments", "--depth", "--translate", "--interval", "--format"]);
+     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
+         Some(n) => n,
+         None => usage_fail("read", "<id> [--max-comments N] [--depth N]"),
+@@ -183,22 +330,77 @@ pub fn cmd_read(args: &[String]) {
+         }
+     }
+ 
+-    print_ok(json!({
++    let mut story_v = item_full(&root);
++    let mut options_v: Vec<Value> = if root.kind == "poll" {
++        poll_options(&root)
++    } else {
++        Vec::new()
++    };
++    let mut comments_v = comments;
++    let mut out = json!({
+         "ok": true,
+-        "story": item_full(&root),
+-        "comments": comments,
+-        "comment_count": comments_len(&comments),
++        "story": {},
++        "comments": [],
++        "comment_count": comments_v.len(),
+         "truncated": truncated,
+-    }));
+-}
+-
+-fn comments_len(v: &[Value]) -> usize {
+-    v.len()
++    });
++    if let Some(mut tr) = translator(args) {
++        // 順序: まずスレッドの題名、次に本文、(poll なら) 選択肢、最後にコメントを1件ずつ
++        let mut texts: Vec<String> = Vec::new();
++        texts.push(
++            story_v["title"].as_str().unwrap_or("").to_string(),
++        );
++        texts.push(story_v["text"].as_str().unwrap_or("").to_string());
++        for o in &options_v {
++            texts.push(o["text"].as_str().unwrap_or("").to_string());
++        }
++        for c in &comments_v {
++            texts.push(c["text"].as_str().unwrap_or("").to_string());
++        }
++        let translated = tr.translate_all(&texts);
++        if let Some(obj) = story_v.as_object_mut() {
++            obj.insert("title_translated".to_string(), json!(translated[0]));
++            obj.insert("text_translated".to_string(), json!(translated[1]));
++        }
++        let n_options = options_v.len();
++        for (o, t) in options_v
++            .iter_mut()
++            .zip(translated.iter().skip(2).take(n_options))
++        {
++            if let Some(obj) = o.as_object_mut() {
++                obj.insert("text_translated".to_string(), json!(t));
++            }
++        }
++        for (c, t) in comments_v
++            .iter_mut()
++            .zip(translated.iter().skip(2 + n_options))
++        {
++            if let Some(obj) = c.as_object_mut() {
++                obj.insert("text_translated".to_string(), json!(t));
++            }
++        }
++        out["translation"] =
++            json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
++    }
++    if root.kind == "poll" {
++        story_v["options"] = json!(options_v);
++    }
++    out["story"] = story_v;
++    out["comments"] = json!(comments_v);
++    if format_of(args) == "md" {
++        let story_ref = out["story"].clone();
++        print!(
++            "{}",
++            crate::md::read_md(&story_ref, &comments_v, truncated)
++        );
++    } else {
++        print_ok(out);
++    }
+ }
+ 
+ /// 検索 (Algolia)。--sort relevance (既定) | date。
+ pub fn cmd_search(args: &[String]) {
+-    let pos = positional(args, &["--limit", "--sort"]);
++    let pos = positional(args, &["--limit", "--sort", "--translate", "--interval", "--format"]);
+     if pos.is_empty() {
+         usage_fail("search", "<keyword> [--sort relevance|date] [--limit N]");
+     }
+@@ -213,18 +415,34 @@ pub fn cmd_search(args: &[String]) {
+         Err(e) => fail(&e),
+     };
+     let items = api::items_parallel(&ids);
+-    let results: Vec<Value> = items
++    let mut results: Vec<Value> = items
+         .iter()
+         .flatten()
+         .filter(|it| !it.deleted && !it.dead)
+         .map(|it| it.to_summary())
+         .collect();
+-    print_ok(json!({"ok": true, "backend": "algolia", "sort": sort, "results": results}));
++    let mut out = json!({"ok": true, "backend": "algolia", "sort": sort, "results": []});
++    if let Some(mut tr) = translator(args) {
++        translate_titles(&mut results, &mut tr);
++        out["translation"] = json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
++    }
++    out["results"] = json!(results);
++    if format_of(args) == "md" {
++        print!(
++            "{}",
++            crate::md::list_md(
++                &format!("Hacker News — search: {} ({})", keyword, sort),
++                &results
++            )
++        );
++    } else {
++        print_ok(out);
++    }
+ }
+ 
+ /// export: read と同じ内容をアーカイブ向けの形で出す (フィールド名を汎用化)。
+ pub fn cmd_export(args: &[String]) {
+-    let pos = positional(args, &["--max-comments"]);
++    let pos = positional(args, &["--max-comments", "--translate", "--interval", "--format"]);
+     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
+         Some(n) => n,
+         None => usage_fail("export", "<id> [--max-comments N]"),
+@@ -279,7 +497,7 @@ pub fn cmd_export(args: &[String]) {
+             "body_raw": it.text.as_deref().map(html_to_text).unwrap_or_default(),
+         }));
+     }
+-    print_ok(json!({
++    let mut out = json!({
+         "ok": true,
+         "source": root.hn_url(),
+         "thread": {
+@@ -289,8 +507,55 @@ pub fn cmd_export(args: &[String]) {
+             "board_name": "hackernews",
+             "created_at": root.time.map(iso_jst).unwrap_or_default(),
+         },
+-        "posts": posts,
+-    }));
++        "posts": [],
++    });
++    if let Some(mut tr) = translator(args) {
++        // 順序: 題名、本文、コメントの順にキューへ
++        let mut texts: Vec<String> = Vec::new();
++        texts.push(root.title.clone().unwrap_or_default());
++        for p in &posts {
++            texts.push(p["body_raw"].as_str().unwrap_or("").to_string());
++        }
++        let translated = tr.translate_all(&texts);
++        if let Some(obj) = posts[0].as_object_mut() {
++            obj.insert("title_translated".to_string(), json!(translated[0]));
++        }
++        for (p, t) in posts.iter_mut().zip(translated.iter().skip(1)) {
++            if let Some(obj) = p.as_object_mut() {
++                obj.insert("body_translated".to_string(), json!(t));
++            }
++        }
++        out["translation"] =
++            json!({"lang": tr_lang(args), "translated": tr.translated, "failed": tr.failed, "cache_hits": tr.cache_hits});
++    }
++    out["posts"] = json!(posts);
++    if format_of(args) == "md" {
++        // export の posts を read と同じ形に寄せてから整形する
++        let mut story_v = item_full(&root);
++        if let Some(obj) = story_v.as_object_mut() {
++            if let Some(t) = posts[0].get("title_translated") {
++                obj.insert("title_translated".to_string(), t.clone());
++            }
++            if let Some(t) = posts[0].get("body_translated") {
++                obj.insert("text_translated".to_string(), t.clone());
++            }
++        }
++        let comments_v: Vec<Value> = posts[1..]
++            .iter()
++            .map(|p| {
++                json!({
++                    "by": p["author_name_display"],
++                    "depth": p["depth"],
++                    "posted_at": p["posted_at"],
++                    "text": p["body_raw"],
++                    "text_translated": p.get("body_translated").cloned().unwrap_or(json!("")),
++                })
++            })
++            .collect();
++        print!("{}", crate::md::read_md(&story_v, &comments_v, false));
++    } else {
++        print_ok(out);
++    }
+ }
+ 
+ pub fn dispatch(argv: &[String]) {
+diff --git a/source/hn_rs/src/main.rs b/source/hn_rs/src/main.rs
+index 9ed9ada..bab9cda 100644
+--- a/source/hn_rs/src/main.rs
++++ b/source/hn_rs/src/main.rs
+@@ -1,7 +1,9 @@
+ mod api;
+ mod cli;
++mod md;
+ mod models;
+ mod text;
++mod translate;
+ 
+ fn main() {
+     let argv: Vec<String> = std::env::args().skip(1).collect();
+diff --git a/source/hn_rs/src/md.rs b/source/hn_rs/src/md.rs
+new file mode 100644
+index 0000000..ca7c3c4
+--- /dev/null
++++ b/source/hn_rs/src/md.rs
+@@ -0,0 +1,240 @@
++//! Markdown 整形。JSON の元データ (serde_json::Value) をそのまま受けて、
++//! 人が読むための Markdown に出す。データの取得・翻訳は cli 側で済んでいる前提。
++//! 訳文がある項目は訳文を主にし、題名だけ原題も併記する。
++
++use serde_json::Value;
++
++fn s<'a>(v: &'a Value, key: &str) -> &'a str {
++    v.get(key).and_then(|x| x.as_str()).unwrap_or("")
++}
++
++fn n(v: &Value, key: &str) -> i64 {
++    v.get(key).and_then(|x| x.as_i64()).unwrap_or(0)
++}
++
++/// 表示用の本文: 訳文があれば訳文、無ければ原文。
++fn display<'a>(v: &'a Value, orig_key: &str, tr_key: &str) -> &'a str {
++    let tr = s(v, tr_key);
++    if !tr.is_empty() {
++        tr
++    } else {
++        s(v, orig_key)
++    }
++}
++
++/// リンク文字列用エスケープ: \ [ ] の前に \ を付ける。
++/// 題名に [ ] が入るとリンクが壊れるため (例: "Foo [bar]")。
++fn escape_link_text(t: &str) -> String {
++    let mut out = String::with_capacity(t.len());
++    for ch in t.chars() {
++        if matches!(ch, '\\' | '[' | ']') {
++            out.push('\\');
++        }
++        out.push(ch);
++    }
++    out
++}
++
++/// リンク先用エスケープ: 空白・括弧・山括弧・\ を % 記法にする。
++/// URL に ) が入るとリンクが途中で切れるため (例: Wikipedia の曖昧さ回避ページ)。
++fn escape_link_url(u: &str) -> String {
++    let mut out = String::with_capacity(u.len());
++    for ch in u.chars() {
++        match ch {
++            ' ' => out.push_str("%20"),
++            '(' => out.push_str("%28"),
++            ')' => out.push_str("%29"),
++            '<' => out.push_str("%3C"),
++            '>' => out.push_str("%3E"),
++            '\\' => out.push_str("%5C"),
++            _ => out.push(ch),
++        }
++    }
++    out
++}
++
++/// 一覧 (top/new/best/ask/show/job) と検索の Markdown。
++pub fn list_md(heading: &str, results: &[Value]) -> String {
++    let mut out = format!("# {}\n\n", heading);
++    for (i, r) in results.iter().enumerate() {
++        let title = display(r, "title", "title_translated");
++        let url = s(r, "url");
++        let link = if url.is_empty() { s(r, "hn_url") } else { url };
++        out.push_str(&format!(
++            "{}. [{}]({})\n",
++            i + 1,
++            escape_link_text(title),
++            escape_link_url(link)
++        ));
++        if !s(r, "title_translated").is_empty() && s(r, "title_translated") != s(r, "title") {
++            out.push_str(&format!("   - 原題: {}\n", s(r, "title")));
++        }
++        out.push_str(&format!(
++            "   - by {} / {} pts / {} comments / {} / [HN]({})\n",
++            s(r, "by"),
++            n(r, "score"),
++            n(r, "comments"),
++            s(r, "posted_at"),
++            escape_link_url(s(r, "hn_url"))
++        ));
++    }
++    out
++}
++
++/// poll の選択肢一覧 (## Options)。story / item の "options" があれば出す。
++fn options_md(v: &Value, out: &mut String) {
++    if let Some(opts) = v.get("options").and_then(|o| o.as_array()) {
++        if !opts.is_empty() {
++            out.push_str("\n## Options\n\n");
++            for o in opts {
++                out.push_str(&format!(
++                    "- {} — {} votes\n",
++                    display(o, "text", "text_translated"),
++                    n(o, "score")
++                ));
++            }
++        }
++    }
++}
++
++/// read の Markdown: 見出し+メタ、本文、コメント木 (深さで字下げした箇条書き)。
++pub fn read_md(story: &Value, comments: &[Value], truncated: bool) -> String {
++    let mut out = String::new();
++    let title = display(story, "title", "title_translated");
++    out.push_str(&format!("# {}\n\n", title));
++    if !s(story, "title_translated").is_empty() && s(story, "title_translated") != s(story, "title")
++    {
++        out.push_str(&format!("原題: {}\n\n", s(story, "title")));
++    }
++    out.push_str(&format!(
++        "- by {} / {} pts / {} comments / {}\n",
++        s(story, "by"),
++        n(story, "score"),
++        n(story, "comments"),
++        s(story, "posted_at")
++    ));
++    if !s(story, "url").is_empty() {
++        out.push_str(&format!("- {}\n", s(story, "url")));
++    }
++    out.push_str(&format!("- HN: {}\n", s(story, "hn_url")));
++
++    let body = display(story, "text", "text_translated");
++    if !body.is_empty() {
++        out.push_str(&format!("\n{}\n", body));
++    }
++    options_md(story, &mut out);
++
++    out.push_str("\n## Comments\n\n");
++    if truncated {
++        out.push_str("(コメントは上限で打ち切られています)\n\n");
++    }
++    for c in comments {
++        let depth = n(c, "depth") as usize;
++        let indent = "  ".repeat(depth);
++        let text = display(c, "text", "text_translated");
++        let mut lines = text.lines();
++        let first = lines.next().unwrap_or("");
++        out.push_str(&format!(
++            "{}- **{}** ({}): {}\n",
++            indent,
++            s(c, "by"),
++            s(c, "posted_at"),
++            first
++        ));
++        for line in lines {
++            if line.is_empty() {
++                out.push('\n');
++            } else {
++                out.push_str(&format!("{}  {}\n", indent, line));
++            }
++        }
++    }
++    out
++}
++
++/// item 1件の Markdown。
++pub fn item_md(item: &Value) -> String {
++    let mut out = String::new();
++    let title = display(item, "title", "title_translated");
++    if !title.is_empty() {
++        out.push_str(&format!("# {}\n\n", title));
++    }
++    out.push_str(&format!(
++        "- by {} / {} pts / {}\n- HN: {}\n",
++        s(item, "by"),
++        n(item, "score"),
++        s(item, "posted_at"),
++        s(item, "hn_url")
++    ));
++    if !s(item, "url").is_empty() {
++        out.push_str(&format!("- {}\n", s(item, "url")));
++    }
++    let body = display(item, "text", "text_translated");
++    if !body.is_empty() {
++        out.push_str(&format!("\n{}\n", body));
++    }
++    options_md(item, &mut out);
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[test]
++    fn list_prefers_translation_and_notes_original() {
++        let results = vec![json!({
++            "title": "Sudoku's Hidden Rule", "title_translated": "数独の隠されたルール",
++            "url": "https://example.com", "hn_url": "https://news.ycombinator.com/item?id=1",
++            "by": "a", "score": 10, "comments": 3, "posted_at": "2026-11-30T12:49:48+09:00"
++        })];
++        let md = list_md("Hacker News — top", &results);
++        assert!(md.contains("[数独の隠されたルール](https://example.com)"));
++        assert!(md.contains("原題: Sudoku's Hidden Rule"));
++    }
++
++    #[test]
++    fn bracket_title_and_paren_url_escaped() {
++        let results = vec![json!({
++            "title": "Foo [bar] \\ baz", "title_translated": "",
++            "url": "https://en.wikipedia.org/wiki/X_(disambiguation)", "hn_url": "https://news.ycombinator.com/item?id=2",
++            "by": "a", "score": 1, "comments": 0, "posted_at": "2026-11-30T00:00:00+09:00"
++        })];
++        let md = list_md("Hacker News — top", &results);
++        assert!(
++            md.contains("[Foo \\[bar\\] \\\\ baz](https://en.wikipedia.org/wiki/X_%28disambiguation%29)"),
++            "got: {}",
++            md
++        );
++    }
++
++    #[test]
++    fn read_shows_poll_options() {
++        let story = json!({"title": "Poll: Best?", "by": "op", "score": 5, "comments": 0,
++            "posted_at": "2026-11-30T00:00:00+09:00", "url": "", "hn_url": "https://news.ycombinator.com/item?id=9", "text": "",
++            "options": [
++                {"id": 1, "text": "Yes", "score": 10},
++                {"id": 2, "text": "No", "text_translated": "いいえ", "score": 3}
++            ]});
++        let md = read_md(&story, &[], false);
++        assert!(md.contains("## Options"));
++        assert!(md.contains("- Yes — 10 votes"));
++        // 訳文があれば選択肢も訳文を優先する
++        assert!(md.contains("- いいえ — 3 votes"));
++    }
++
++    #[test]
++    fn read_nests_comments_by_depth() {
++        let story = json!({"title": "T", "by": "op", "score": 5, "comments": 2,
++            "posted_at": "2026-11-30T00:00:00+09:00", "url": "", "hn_url": "https://news.ycombinator.com/item?id=9", "text": ""});
++        let comments = vec![
++            json!({"by": "x", "depth": 0, "posted_at": "2026-11-30T01:00:00+09:00", "text": "first\nsecond line"}),
++            json!({"by": "y", "depth": 1, "posted_at": "2026-11-30T02:00:00+09:00", "text": "reply"}),
++        ];
++        let md = read_md(&story, &comments, false);
++        assert!(md.contains("- **x**"));
++        assert!(md.contains("  second line"));
++        assert!(md.contains("  - **y**"));
++    }
++}
+diff --git a/source/hn_rs/src/models.rs b/source/hn_rs/src/models.rs
+index b5bd52d..3966dba 100644
+--- a/source/hn_rs/src/models.rs
++++ b/source/hn_rs/src/models.rs
+@@ -31,6 +31,9 @@ pub struct Item {
+     pub kids: Vec<u64>,
+     #[serde(default)]
+     pub parent: Option<u64>,
++    /// poll の選択肢 (pollopt) の ID 列。poll 以外では空。
++    #[serde(default)]
++    pub parts: Vec<u64>,
+     #[serde(default)]
+     pub deleted: bool,
+     #[serde(default)]
+diff --git a/source/hn_rs/src/text.rs b/source/hn_rs/src/text.rs
+index b9d5a69..0b2f509 100644
+--- a/source/hn_rs/src/text.rs
++++ b/source/hn_rs/src/text.rs
+@@ -4,6 +4,8 @@
+ /// HTML を平文にする。<p> は空行、リンクは「表示文字列 (URL)」の形に残す。
+ pub fn html_to_text(html: &str) -> String {
+     let mut s = html.to_string();
++    // コードブロックは ``` フェンスで囲んで印を残す (翻訳時に中を訳さないため)
++    s = fence_code_blocks(&s);
+     // <p> は段落区切り
+     s = s.replace("<p>", "\n\n");
+     // リンクは URL を残す
+@@ -31,6 +33,48 @@ pub fn html_to_text(html: &str) -> String {
+     out.trim().to_string()
+ }
+ 
++/// <pre><code>...</code></pre> (または <pre>...</pre>) を ``` フェンスで囲む。
++/// 中身はそのまま残す (実体参照は後段で戻る)。前後に空行を入れ、段落として独立させる。
++/// フェンスが「コードの印」になり、翻訳では中を訳さず、md ではコードとして読める。
++fn fence_code_blocks(s: &str) -> String {
++    let mut out = String::with_capacity(s.len());
++    let mut rest = s;
++    loop {
++        let with_code = rest
++            .find("<pre><code>")
++            .map(|i| (i, i + "<pre><code>".len(), "</code></pre>"));
++        let plain = rest.find("<pre>").map(|i| (i, i + "<pre>".len(), "</pre>"));
++        let found = match (with_code, plain) {
++            (Some(a), Some(b)) => {
++                if a.0 <= b.0 {
++                    Some(a)
++                } else {
++                    Some(b)
++                }
++            }
++            (Some(a), None) => Some(a),
++            (None, Some(b)) => Some(b),
++            (None, None) => None,
++        };
++        let (start, body_start, close) = match found {
++            Some(v) => v,
++            None => break,
++        };
++        let body_end = match rest[body_start..].find(close) {
++            Some(rel) => body_start + rel,
++            None => break,
++        };
++        out.push_str(&rest[..start]);
++        let code = rest[body_start..body_end].trim_end();
++        out.push_str("\n\n```\n");
++        out.push_str(code);
++        out.push_str("\n```\n\n");
++        rest = &rest[body_end + close.len()..];
++    }
++    out.push_str(rest);
++    out
++}
++
+ /// <a href="URL" ...>TEXT</a> を TEXT (URL) にする。TEXT と URL が同じなら URL のみ。
+ fn expand_links(s: &str) -> String {
+     let mut out = String::with_capacity(s.len());
+@@ -120,4 +164,13 @@ mod tests {
+     fn italic_tag_dropped() {
+         assert_eq!(html_to_text("a <i>b</i> c"), "a b c");
+     }
++
++    #[test]
++    fn pre_code_becomes_fence() {
++        let html = "intro<p><pre><code>let x = 1;\nlet y = 2;\n</code></pre><p>outro";
++        let text = html_to_text(html);
++        assert!(text.contains("```\nlet x = 1;\nlet y = 2;\n```"), "got: {}", text);
++        assert!(text.starts_with("intro"));
++        assert!(text.ends_with("outro"));
++    }
+ }
+diff --git a/source/hn_rs/src/translate.rs b/source/hn_rs/src/translate.rs
+new file mode 100644
+index 0000000..64d20e1
+--- /dev/null
++++ b/source/hn_rs/src/translate.rs
+@@ -0,0 +1,677 @@
++//! 翻訳キュー。togetter リーダー (Python版) の translate_text と同じ方式:
++//! Google 翻訳の無料エンドポイント (client=gtx) を1件ずつ叩く。
++//!
++//! 作法 (呼び出し側の指定どおり):
++//! - 訳す順序はキューに入れた順。そのまま1件ずつ送り出す。
++//! - 送信ごとにインターバル (既定1秒) を空ける。
++//! - 失敗 (429・HTTPエラー・切断) は再試行する。再試行は最大5回までで、
++//!   待ち時間は回ごとに倍にする。5回とも失敗したら、その件は空文字で返す
++//!   (本体の処理は止めない)。
++//! - 同じ文は二度訳さない (キャッシュ)。キャッシュはファイルにも残す:
++//!   $XDG_CACHE_HOME/hn_rs/translate_<言語>.jsonl (無ければ ~/.cache/hn_rs/)
++//!   へ、訳せるたびに1行ずつ追記する。起動時に読み込むので、途中で止めても
++//!   訳せた分は次回に使い回せる。訳せなかった件は保存しない。
++//!   --no-cache を付けるとファイルを使わない。
++//! - 長い文は段落・文の切れ目で分割してから送る (URL の長さ制限対策)。
++//! - コードブロック (``` フェンスの中) は訳さない。本文の変換 (text.rs) が
++//!   <pre><code> にフェンスを付けるので、ここではフェンスを境に切り分ける。
++//! - 地の文の URL は、私用領域の文字で作った番兵に置き換えてから送り、
++//!   訳文が返ったら元に戻す。番兵が消えたかけらは、URL が壊れるので
++//!   訳さず原文のままにする。
++//! - 進み具合は stderr に出す (stdout の JSON を汚さない)。
++
++use crate::api::{fetch_json_status, FetchError};
++use serde_json::Value;
++use std::collections::{HashMap, VecDeque};
++use std::time::Duration;
++
++const GTX_BASE: &str = "https://translate.googleapis.com/translate_a/single";
++/// 1回の送信で送る最大の長さ。文字数ではなく、URL エンコード後の長さで数える
++/// (日本語1文字は %XX%XX%XX の9文字になるため、文字数で数えると URL が
++///  サーバーの受付上限を超える)。固定パラメータ分を差し引いても 8KB に収まる値。
++const ENCODED_LIMIT: usize = 3000;
++/// 再試行の上限 (失敗したあと、最大でこの回数まで送り直す)
++const MAX_RETRIES: u32 = 5;
++
++pub struct Translator {
++    /// 訳出言語 (例: "zh-TW", "ja")
++    lang: String,
++    interval: Duration,
++    cache: HashMap<String, String>,
++    /// キャッシュファイル (None なら --no-cache で無効、または保存先が決まらない)
++    cache_path: Option<std::path::PathBuf>,
++    /// 実際に訳せた件数 (キャッシュ命中は数えない)
++    pub translated: usize,
++    /// 再試行しても訳せなかった件数
++    pub failed: usize,
++    /// キャッシュから当たった件数
++    pub cache_hits: usize,
++}
++
++/// 訳文の部品列。コードブロック (``` フェンスの中) は訳さずそのまま、
++/// それ以外 (地の文) は URL を番兵で守ってから訳す。
++enum Piece {
++    Code(String),
++    Prose {
++        /// 前後にあった改行 (翻訳で消えやすいので、切り離してそのまま残す)
++        lead: String,
++        /// 分割したかけらと、その後ろに付ける区切り (URL は番兵に置換済み)
++        chunks: Vec<(String, String)>,
++        /// 番兵の番号に対応する元の URL
++        urls: Vec<String>,
++        trail: String,
++    },
++}
++
++struct Job {
++    /// 戻り列の中の位置
++    index: usize,
++    pieces: Vec<Piece>,
++}
++
++impl Translator {
++    pub fn new(lang: &str, interval_secs: f64, use_cache: bool) -> Self {
++        let cache_path = if use_cache {
++            cache_file_path(lang)
++        } else {
++            None
++        };
++        let mut cache = HashMap::new();
++        if let Some(path) = &cache_path {
++            load_cache_file(path, &mut cache);
++        }
++        Self {
++            lang: lang.to_string(),
++            interval: Duration::from_secs_f64(interval_secs.max(0.0)),
++            cache,
++            cache_path,
++            translated: 0,
++            failed: 0,
++            cache_hits: 0,
++        }
++    }
++
++    /// 文の列をキューに詰め、順番に送り出して訳す。戻り値は入力と同順の訳文列。
++    /// 空文字は訳さず空文字のまま返す。
++    pub fn translate_all(&mut self, texts: &[String]) -> Vec<String> {
++        let total = texts.iter().filter(|t| !t.trim().is_empty()).count();
++        let mut results: Vec<String> = vec![String::new(); texts.len()];
++        let mut queue: VecDeque<Job> = VecDeque::new();
++        for (i, t) in texts.iter().enumerate() {
++            if t.trim().is_empty() {
++                continue;
++            }
++            if let Some(hit) = self.cache.get(t) {
++                self.cache_hits += 1;
++                results[i] = hit.clone();
++                continue;
++            }
++            let mut pieces = Vec::new();
++            for seg in split_code_segments(t) {
++                match seg {
++                    Segment::Code(c) => pieces.push(Piece::Code(c)),
++                    Segment::Prose(p) => {
++                        let (protected, urls) = protect_urls(&p);
++                        let (lead, core, trail) = split_lead_trail(&protected);
++                        // 中身が改行だけの部品は送らない (lead + trail で元に戻る)
++                        let chunks = if core.is_empty() {
++                            Vec::new()
++                        } else {
++                            split_chunks(&core)
++                        };
++                        pieces.push(Piece::Prose {
++                            lead,
++                            chunks,
++                            urls,
++                            trail,
++                        });
++                    }
++                }
++            }
++            queue.push_back(Job { index: i, pieces });
++        }
++        let mut done = 0usize;
++        let mut first_send = true;
++        while let Some(job) = queue.pop_front() {
++            let mut out = String::new();
++            let mut ok = true;
++            'pieces: for piece in &job.pieces {
++                match piece {
++                    Piece::Code(c) => out.push_str(c),
++                    Piece::Prose {
++                        lead,
++                        chunks,
++                        urls,
++                        trail,
++                    } => {
++                        out.push_str(lead);
++                        for (chunk, sep) in chunks {
++                            if !first_send && !self.interval.is_zero() {
++                                std::thread::sleep(self.interval);
++                            }
++                            first_send = false;
++                            match self.translate_chunk(chunk) {
++                                Some(t) => {
++                                    // 番兵が全部残っていれば訳文を採用し、URL を戻す。
++                                    // 消えたかけらは URL が壊れるので原文のまま使う。
++                                    let restored = if sentinels_present(chunk, &t, urls.len()) {
++                                        restore_urls(&t, urls)
++                                    } else {
++                                        restore_urls(chunk, urls)
++                                    };
++                                    out.push_str(&restored);
++                                    out.push_str(sep);
++                                }
++                                None => {
++                                    ok = false;
++                                    break 'pieces;
++                                }
++                            }
++                        }
++                        out.push_str(trail);
++                    }
++                }
++            }
++            done += 1;
++            if ok {
++                self.translated += 1;
++                self.cache.insert(texts[job.index].clone(), out.clone());
++                // 訳せた分はその場でファイルへ追記する (途中で止まっても残る)。
++                // 失敗した件は保存しない。
++                if let Some(path) = &self.cache_path {
++                    append_cache_file(path, &texts[job.index], &out);
++                }
++                results[job.index] = out;
++            } else {
++                self.failed += 1;
++                eprintln!("[翻訳] {}/{} 件目: 再試行{}回でも失敗、空で返します", done, total, MAX_RETRIES);
++            }
++            if done % 10 == 0 || done == total {
++                eprintln!("[翻訳] {}/{} 件 完了 (失敗 {} 件)", done, total, self.failed);
++            }
++        }
++        results
++    }
++
++    /// 1つのかけらを訳す。再試行は最大 MAX_RETRIES 回、待ちは倍々に延ばす。
++    fn translate_chunk(&mut self, text: &str) -> Option<String> {
++        let url = format!(
++            "{}?client=gtx&sl=auto&tl={}&dt=t&q={}",
++            GTX_BASE,
++            self.lang,
++            url_encode(text)
++        );
++        let mut wait = self.interval.max(Duration::from_millis(200));
++        for attempt in 0..=MAX_RETRIES {
++            match fetch_json_status(&url) {
++                Ok(v) => {
++                    if let Some(t) = parse_gtx(&v) {
++                        return Some(t);
++                    }
++                    return None; // 応答の形が違う場合は送り直しても無駄
++                }
++                Err(FetchError::Status(429)) | Err(FetchError::Transport(_)) => {
++                    if attempt == MAX_RETRIES {
++                        return None;
++                    }
++                    std::thread::sleep(wait);
++                    wait *= 2;
++                }
++                Err(FetchError::Status(_)) => return None,
++            }
++        }
++        None
++    }
++}
++
++/// キャッシュファイルの置き場所:
++/// $XDG_CACHE_HOME/hn_rs/translate_<言語>.jsonl、無ければ ~/.cache/hn_rs/ 以下。
++/// どちらも決まらない場合は None (キャッシュ無効)。
++fn cache_file_path(lang: &str) -> Option<std::path::PathBuf> {
++    let base = match std::env::var("XDG_CACHE_HOME") {
++        Ok(d) if !d.is_empty() => std::path::PathBuf::from(d),
++        _ => std::path::PathBuf::from(std::env::var("HOME").ok()?).join(".cache"),
++    };
++    let safe_lang: String = lang
++        .chars()
++        .map(|c| {
++            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
++                c
++            } else {
++                '_'
++            }
++        })
++        .collect();
++    Some(base.join("hn_rs").join(format!("translate_{}.jsonl", safe_lang)))
++}
++
++/// キャッシュファイル (JSONL: 1行に {"src": 原文, "dst": 訳文}) を読み込む。
++/// 壊れた行は飛ばす。同じ原文が複数あれば後の行が勝つ。
++fn load_cache_file(path: &std::path::Path, cache: &mut HashMap<String, String>) {
++    let content = match std::fs::read_to_string(path) {
++        Ok(c) => c,
++        Err(_) => return,
++    };
++    for line in content.lines() {
++        if let Ok(v) = serde_json::from_str::<Value>(line) {
++            if let (Some(src), Some(dst)) = (
++                v.get("src").and_then(|x| x.as_str()),
++                v.get("dst").and_then(|x| x.as_str()),
++            ) {
++                cache.insert(src.to_string(), dst.to_string());
++            }
++        }
++    }
++}
++
++/// 訳せた1件をキャッシュファイルへ追記する。書けなくても本体は止めない。
++fn append_cache_file(path: &std::path::Path, src: &str, dst: &str) {
++    if let Some(dir) = path.parent() {
++        let _ = std::fs::create_dir_all(dir);
++    }
++    let line = serde_json::json!({"src": src, "dst": dst}).to_string();
++    use std::io::Write;
++    if let Ok(mut f) = std::fs::OpenOptions::new()
++        .create(true)
++        .append(true)
++        .open(path)
++    {
++        let _ = writeln!(f, "{}", line);
++    }
++}
++
++/// テキストの部品: コードブロックか地の文か。
++enum Segment {
++    Code(String),
++    Prose(String),
++}
++
++/// ``` フェンスの行を境に、コードと地の文へ切り分ける。
++/// 部品を全部つなぐと元のテキストに exactly 戻る。
++fn split_code_segments(text: &str) -> Vec<Segment> {
++    let mut segments: Vec<Segment> = Vec::new();
++    let mut in_code = false;
++    let mut cur = String::new();
++    let mut cur_is_code = false;
++    for part in text.split_inclusive('\n') {
++        let is_fence = part.trim() == "```";
++        let line_is_code = in_code || is_fence;
++        if is_fence {
++            in_code = !in_code;
++        }
++        if line_is_code != cur_is_code && !cur.is_empty() {
++            let done = std::mem::take(&mut cur);
++            segments.push(if cur_is_code {
++                Segment::Code(done)
++            } else {
++                Segment::Prose(done)
++            });
++        }
++        cur_is_code = line_is_code;
++        cur.push_str(part);
++    }
++    if !cur.is_empty() {
++        segments.push(if cur_is_code {
++            Segment::Code(cur)
++        } else {
++            Segment::Prose(cur)
++        });
++    }
++    segments
++}
++
++/// 文の前後の改行を (lead, 中身, trail) に切り分ける。
++/// gtx は前後の改行を落とすことがあるので、改行は送らず手元で付け直す。
++/// これでコードブロック前後の段落の区切りが翻訳後も保たれる。
++fn split_lead_trail(s: &str) -> (String, String, String) {
++    let lead_len = s.len() - s.trim_start_matches('\n').len();
++    let trail_len = s.len() - s.trim_end_matches('\n').len();
++    if lead_len + trail_len >= s.len() {
++        // 全部が改行 (または空)
++        return (s.to_string(), String::new(), String::new());
++    }
++    (
++        s[..lead_len].to_string(),
++        s[lead_len..s.len() - trail_len].to_string(),
++        s[s.len() - trail_len..].to_string(),
++    )
++}
++
++/// URL の番兵: 私用領域 (Private Use Area) の文字で番号をはさむ。
++/// どの言語でも意味を持たず実文に現れないため、翻訳でそのまま残ることが多い。
++/// URL 本体は送らないので、番兵さえ残れば URL は壊れない。
++fn sentinel(i: usize) -> String {
++    format!("\u{E000}{}\u{E001}", i)
++}
++
++/// 地の文の中の URL を番兵に置き換える。戻り値は (置換後の文, 元の URL の列)。
++/// URL の終わりは空白か ) " < > ] ' まで。末尾の句読点 (. , ; : ! ?) は含めない。
++fn protect_urls(text: &str) -> (String, Vec<String>) {
++    let mut urls: Vec<String> = Vec::new();
++    let mut out = String::with_capacity(text.len());
++    let mut rest = text;
++    loop {
++        let start = match (rest.find("http://"), rest.find("https://")) {
++            (Some(a), Some(b)) => a.min(b),
++            (Some(a), None) => a,
++            (None, Some(b)) => b,
++            (None, None) => break,
++        };
++        out.push_str(&rest[..start]);
++        let after = &rest[start..];
++        let mut end = after.len();
++        for (i, ch) in after.char_indices() {
++            if ch.is_whitespace() || matches!(ch, ')' | '"' | '<' | '>' | ']' | '\'') {
++                end = i;
++                break;
++            }
++        }
++        let mut url = &after[..end];
++        while let Some(stripped) =
++            url.strip_suffix(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
++        {
++            url = stripped;
++        }
++        out.push_str(&sentinel(urls.len()));
++        urls.push(url.to_string());
++        rest = &after[url.len()..];
++    }
++    out.push_str(rest);
++    (out, urls)
++}
++
++/// 番兵を元の URL に戻す。
++fn restore_urls(text: &str, urls: &[String]) -> String {
++    let mut out = text.to_string();
++    for (i, u) in urls.iter().enumerate() {
++        out = out.replace(&sentinel(i), u);
++    }
++    out
++}
++
++/// 元のかけらにあった番兵が、訳文にも全部残っているか。
++fn sentinels_present(original_chunk: &str, translated_chunk: &str, url_count: usize) -> bool {
++    (0..url_count).all(|i| {
++        let s = sentinel(i);
++        !original_chunk.contains(&s) || translated_chunk.contains(&s)
++    })
++}
++
++/// gtx の応答から訳文を取り出す: data[0] の各要素の [0] を連結する。
++fn parse_gtx(v: &Value) -> Option<String> {
++    let arr = v.get(0)?.as_array()?;
++    let mut out = String::new();
++    for item in arr {
++        if let Some(s) = item.get(0).and_then(|x| x.as_str()) {
++            out.push_str(s);
++        }
++    }
++    Some(out)
++}
++
++/// URL エンコード後の長さ (バイト数)。url_encode と同じ規則:
++/// 英数字と -_.~ は1、それ以外は %XX の3。
++fn encoded_len(s: &str) -> usize {
++    s.bytes()
++        .map(|b| match b {
++            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => 1,
++            _ => 3,
++        })
++        .sum()
++}
++
++/// 長い文を、エンコード後の長さが ENCODED_LIMIT 以下になるかけらに分ける。
++/// まず段落 (\n\n) で分け、それでも長い段落は文末 (. ! ?) で、それも無ければ
++/// 文字の切れ目で切る。各かけらには「後ろに付ける区切り」を持たせる。
++fn split_chunks(text: &str) -> Vec<(String, String)> {
++    if encoded_len(text) <= ENCODED_LIMIT {
++        return vec![(text.to_string(), String::new())];
++    }
++    let mut chunks: Vec<(String, String)> = Vec::new();
++    let paragraphs: Vec<&str> = text.split("\n\n").collect();
++    for (pi, para) in paragraphs.iter().enumerate() {
++        let sep_after = if pi + 1 < paragraphs.len() {
++            "\n\n"
++        } else {
++            ""
++        };
++        if encoded_len(para) <= ENCODED_LIMIT {
++            chunks.push((para.to_string(), sep_after.to_string()));
++            continue;
++        }
++        // 段落が長い: 文単位にまとめて ENCODED_LIMIT ごとに詰める
++        let mut cur = String::new();
++        for sentence in split_sentences(para) {
++            if encoded_len(&cur) + encoded_len(&sentence) > ENCODED_LIMIT && !cur.is_empty() {
++                chunks.push((std::mem::take(&mut cur), String::new()));
++            }
++            if encoded_len(&sentence) > ENCODED_LIMIT {
++                // 文自体が長い: エンコード後の長さが収まる文字の切れ目で切る
++                let mut rest = sentence.as_str();
++                while encoded_len(rest) > ENCODED_LIMIT {
++                    let cut = cut_at_encoded_limit(rest);
++                    chunks.push((rest[..cut].to_string(), String::new()));
++                    rest = &rest[cut..];
++                }
++                cur.push_str(rest);
++            } else {
++                cur.push_str(&sentence);
++            }
++        }
++        if !cur.is_empty() {
++            chunks.push((cur, sep_after.to_string()));
++        } else if let Some(last) = chunks.last_mut() {
++            last.1 = sep_after.to_string();
++        }
++    }
++    chunks
++}
++
++/// エンコード後の長さが ENCODED_LIMIT 以下になる、最大の文字境界の位置 (バイト)。
++fn cut_at_encoded_limit(s: &str) -> usize {
++    let mut len = 0usize;
++    let mut cut = 0usize;
++    for (i, ch) in s.char_indices() {
++        let mut buf = [0u8; 4];
++        let clen = encoded_len(ch.encode_utf8(&mut buf));
++        if len + clen > ENCODED_LIMIT {
++            break;
++        }
++        len += clen;
++        cut = i + ch.len_utf8();
++    }
++    if cut == 0 {
++        // 1文字も入らないことはないはずだが、無限ループ防止に最初の文字は取る
++        s.chars().next().map(|c| c.len_utf8()).unwrap_or(s.len())
++    } else {
++        cut
++    }
++}
++
++/// 文末記号 (. ! ? と日本語の 。！？) の後ろで切る。区切り自体は前の文に残す。
++fn split_sentences(s: &str) -> Vec<String> {
++    let mut out = Vec::new();
++    let mut cur = String::new();
++    let mut chars = s.chars().peekable();
++    while let Some(c) = chars.next() {
++        cur.push(c);
++        if matches!(c, '.' | '!' | '?' | '。' | '！' | '？') {
++            // 後ろの空白は次の文の頭ではなく区切りとしてここに含める
++            while let Some(&n) = chars.peek() {
++                if n == ' ' || n == '\n' {
++                    cur.push(chars.next().unwrap());
++                } else {
++                    break;
++                }
++            }
++            out.push(std::mem::take(&mut cur));
++        }
++    }
++    if !cur.is_empty() {
++        out.push(cur);
++    }
++    out
++}
++
++/// api.rs と同じ最小限の URL エンコード (クエリ値用)。
++fn url_encode(s: &str) -> String {
++    let mut out = String::with_capacity(s.len());
++    for b in s.bytes() {
++        match b {
++            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
++                out.push(b as char)
++            }
++            b' ' => out.push_str("%20"),
++            _ => out.push_str(&format!("%{:02X}", b)),
++        }
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[test]
++    fn parse_gtx_joins_segments() {
++        let v = json!([[["訳文その1", "src1"], ["訳文その2", "src2"]], null, "en"]);
++        assert_eq!(parse_gtx(&v).unwrap(), "訳文その1訳文その2");
++    }
++
++    #[test]
++    fn short_text_single_chunk() {
++        let chunks = split_chunks("hello world");
++        assert_eq!(chunks.len(), 1);
++        assert_eq!(chunks[0].0, "hello world");
++    }
++
++    #[test]
++    fn long_text_split_and_rejoinable() {
++        let para = "a".repeat(2000);
++        let text = format!("{}\n\n{}", para, "b".repeat(2000));
++        let chunks = split_chunks(&text);
++        assert!(chunks.len() >= 2);
++        for (c, _) in &chunks {
++            assert!(encoded_len(c) <= ENCODED_LIMIT);
++        }
++        let joined: String = chunks.iter().map(|(c, s)| format!("{}{}", c, s)).collect();
++        assert_eq!(joined, text);
++    }
++
++    #[test]
++    fn encoded_len_counts_percent_encoding() {
++        assert_eq!(encoded_len("a"), 1);
++        assert_eq!(encoded_len(" "), 3);
++        // 日本語1文字は UTF-8 で3バイト、各バイトが %XX になるので9
++        assert_eq!(encoded_len("あ"), 9);
++        assert_eq!(encoded_len("あ"), url_encode("あ").len());
++    }
++
++    #[test]
++    fn japanese_long_text_split_by_encoded_length() {
++        // 1200字の日本語はエンコードすると約10800文字になり、分割が必要
++        let text = "あ".repeat(1200);
++        assert!(encoded_len(&text) > ENCODED_LIMIT);
++        let chunks = split_chunks(&text);
++        assert!(chunks.len() >= 4);
++        for (c, _) in &chunks {
++            assert!(encoded_len(c) <= ENCODED_LIMIT);
++            // 1件あたり最大でも333文字 (3000 / 9)
++            assert!(c.chars().count() <= 333);
++        }
++        let joined: String = chunks.iter().map(|(c, s)| format!("{}{}", c, s)).collect();
++        assert_eq!(joined, text);
++    }
++
++    #[test]
++    fn japanese_short_text_not_split() {
++        // 300字の日本語 (エンコード後2700) は1件に収まる
++        let text = "あ".repeat(300);
++        let chunks = split_chunks(&text);
++        assert_eq!(chunks.len(), 1);
++    }
++
++    #[test]
++    fn cache_file_round_trip_and_bad_lines() {
++        let dir = std::env::temp_dir().join(format!("hn_rs_test_{}", std::process::id()));
++        let path = dir.join("translate_ja.jsonl");
++        append_cache_file(&path, "hello", "こんにちは");
++        append_cache_file(&path, "multi\nline", "複数\n行");
++        // 壊れた行を混ぜても読み込みで飛ばされること
++        use std::io::Write;
++        let mut f = std::fs::OpenOptions::new()
++            .append(true)
++            .open(&path)
++            .unwrap();
++        writeln!(f, "this is not json").unwrap();
++        writeln!(f, "{{\"src\": 42}}").unwrap();
++        drop(f);
++
++        let mut cache = HashMap::new();
++        load_cache_file(&path, &mut cache);
++        assert_eq!(cache.get("hello").map(|s| s.as_str()), Some("こんにちは"));
++        assert_eq!(cache.get("multi\nline").map(|s| s.as_str()), Some("複数\n行"));
++        assert_eq!(cache.len(), 2);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
++    #[test]
++    fn code_segments_split_and_rejoin() {
++        let text = "before\n\n```\nlet x = 1;\n```\n\nafter";
++        let segs = split_code_segments(text);
++        assert_eq!(segs.len(), 3);
++        let joined: String = segs
++            .iter()
++            .map(|s| match s {
++                Segment::Code(c) => c.as_str(),
++                Segment::Prose(p) => p.as_str(),
++            })
++            .collect();
++        assert_eq!(joined, text);
++        match &segs[1] {
++            Segment::Code(c) => assert!(c.contains("let x = 1;")),
++            _ => panic!("真ん中はコードのはず"),
++        }
++    }
++
++    #[test]
++    fn protect_and_restore_urls() {
++        let text = "see https://example.com/a?b=1 and this (https://x.org/p). Also http://y.net/z, ok";
++        let (protected, urls) = protect_urls(text);
++        assert_eq!(
++            urls,
++            vec![
++                "https://example.com/a?b=1".to_string(),
++                "https://x.org/p".to_string(),
++                "http://y.net/z".to_string()
++            ]
++        );
++        assert!(!protected.contains("example.com"));
++        assert!(protected.contains(&sentinel(0)));
++        assert!(protected.contains(&sentinel(2)));
++        // 末尾の句読点は URL の外に残る
++        assert!(protected.contains(")."));
++        assert_eq!(restore_urls(&protected, &urls), text);
++        // 番兵が消えた訳文は不採用にできる
++        assert!(sentinels_present(&protected, &protected, urls.len()));
++        assert!(!sentinels_present(&protected, "番兵なしの訳文", urls.len()));
++    }
++
++    #[test]
++    fn lead_trail_split() {
++        assert_eq!(
++            split_lead_trail("\n\nhello\n\n"),
++            ("\n\n".to_string(), "hello".to_string(), "\n\n".to_string())
++        );
++        assert_eq!(
++            split_lead_trail("hello"),
++            ("".to_string(), "hello".to_string(), "".to_string())
++        );
++        // 改行だけの部品は中身が空になり、送られない
++        let (lead, core, trail) = split_lead_trail("\n\n");
++        assert_eq!(lead, "\n\n");
++        assert!(core.is_empty());
++        assert!(trail.is_empty());
++    }
++}
