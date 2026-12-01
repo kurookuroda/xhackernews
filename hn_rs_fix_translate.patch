@@ -1,0 +1,248 @@
+diff --git a/HN_USAGE_FOR_MUSE.md b/HN_USAGE_FOR_MUSE.md
+index d9ffd2b..0cc88ac 100644
+--- a/HN_USAGE_FOR_MUSE.md
++++ b/HN_USAGE_FOR_MUSE.md
+@@ -192,10 +192,15 @@ Behavior:
+   interval between sends. For `read`/`export` the order is: story title
+   first, then the story text, then (for a poll) its options, then
+   comments one by one in display order.
+-- A failed request (HTTP 429, HTTP error, disconnect) is retried up to
+-  **5 times** with doubling waits. If it still fails, that item's
+-  translated field is left empty and the rest continues — translation
+-  problems never fail the whole command.
++- Failures are handled by cause. A **rate limit (HTTP 429)** is not
++  retried: everything after it would fail anyway, so translation stops
++  there — items already translated (and the cache) are kept, the rest
++  are left untranslated, and the command still succeeds. Other HTTP
++  errors (4xx) and malformed responses fail only that item, with no
++  retry. Disconnects and 5xx errors are retried up to **5 times** with
++  doubling waits; if an item still fails, its translated field is left
++  empty and the rest continues — translation problems never fail the
++  whole command.
+ - Identical texts are translated only once. The cache is also kept on
+   disk: `$XDG_CACHE_HOME/hn_rs/translate_<lang>.jsonl` (or
+   `~/.cache/hn_rs/...`), one `{"src": ..., "dst": ...}` JSON object per
+@@ -209,9 +214,11 @@ Behavior:
+ - Code blocks (``` fences) are never sent for translation; they pass
+   through unchanged. In prose, URLs are replaced by sentinel markers
+   (private-use-area characters around an index) before sending and
+-  restored afterwards, so links cannot be mangled. If a marker is lost
+-  in a returned chunk, that chunk is kept in the original language
+-  instead of risking a broken URL.
++  restored afterwards, so links cannot be mangled. When translating
++  into Chinese, the endpoint may return the closing marker character
++  changed (U+E001 → U+E000); both forms are accepted when restoring.
++  If a marker is lost in a returned chunk, that chunk is kept in the
++  original language instead of risking a broken URL.
+ - Progress is printed to **stderr** (`[翻訳] n/total 件 完了 ...`), so
+   stdout stays clean JSON.
+ - Output gains `title_translated` (lists/search/story), `text_translated`
+@@ -220,9 +227,10 @@ Behavior:
+   `"translation": {"lang": "zh-TW", "translated": 12, "failed": 1, "cache_hits": 3}`.
+ - Expect it to be slow by design: with the default 1-second interval,
+   a 100-comment thread takes at least ~100 seconds of translation time,
+-  plus retry waits when the endpoint rate-limits. The endpoint is
++  plus retry waits when requests fail transiently. The endpoint is
+   rate-sensitive; sustained heavy use from one IP can be refused
+-  (HTTP 429) for a while.
++  (HTTP 429) for a while — in that case translation stops early, as
++  described above, and re-running later resumes from the cache.
+ 
+ ## 6. Working patterns
+ 
+diff --git a/source/HN_USAGE_FOR_MUSE.md b/source/HN_USAGE_FOR_MUSE.md
+index d9ffd2b..0cc88ac 100644
+--- a/source/HN_USAGE_FOR_MUSE.md
++++ b/source/HN_USAGE_FOR_MUSE.md
+@@ -192,10 +192,15 @@ Behavior:
+   interval between sends. For `read`/`export` the order is: story title
+   first, then the story text, then (for a poll) its options, then
+   comments one by one in display order.
+-- A failed request (HTTP 429, HTTP error, disconnect) is retried up to
+-  **5 times** with doubling waits. If it still fails, that item's
+-  translated field is left empty and the rest continues — translation
+-  problems never fail the whole command.
++- Failures are handled by cause. A **rate limit (HTTP 429)** is not
++  retried: everything after it would fail anyway, so translation stops
++  there — items already translated (and the cache) are kept, the rest
++  are left untranslated, and the command still succeeds. Other HTTP
++  errors (4xx) and malformed responses fail only that item, with no
++  retry. Disconnects and 5xx errors are retried up to **5 times** with
++  doubling waits; if an item still fails, its translated field is left
++  empty and the rest continues — translation problems never fail the
++  whole command.
+ - Identical texts are translated only once. The cache is also kept on
+   disk: `$XDG_CACHE_HOME/hn_rs/translate_<lang>.jsonl` (or
+   `~/.cache/hn_rs/...`), one `{"src": ..., "dst": ...}` JSON object per
+@@ -209,9 +214,11 @@ Behavior:
+ - Code blocks (``` fences) are never sent for translation; they pass
+   through unchanged. In prose, URLs are replaced by sentinel markers
+   (private-use-area characters around an index) before sending and
+-  restored afterwards, so links cannot be mangled. If a marker is lost
+-  in a returned chunk, that chunk is kept in the original language
+-  instead of risking a broken URL.
++  restored afterwards, so links cannot be mangled. When translating
++  into Chinese, the endpoint may return the closing marker character
++  changed (U+E001 → U+E000); both forms are accepted when restoring.
++  If a marker is lost in a returned chunk, that chunk is kept in the
++  original language instead of risking a broken URL.
+ - Progress is printed to **stderr** (`[翻訳] n/total 件 完了 ...`), so
+   stdout stays clean JSON.
+ - Output gains `title_translated` (lists/search/story), `text_translated`
+@@ -220,9 +227,10 @@ Behavior:
+   `"translation": {"lang": "zh-TW", "translated": 12, "failed": 1, "cache_hits": 3}`.
+ - Expect it to be slow by design: with the default 1-second interval,
+   a 100-comment thread takes at least ~100 seconds of translation time,
+-  plus retry waits when the endpoint rate-limits. The endpoint is
++  plus retry waits when requests fail transiently. The endpoint is
+   rate-sensitive; sustained heavy use from one IP can be refused
+-  (HTTP 429) for a while.
++  (HTTP 429) for a while — in that case translation stops early, as
++  described above, and re-running later resumes from the cache.
+ 
+ ## 6. Working patterns
+ 
+diff --git a/source/hn_rs/src/translate.rs b/source/hn_rs/src/translate.rs
+index 64d20e1..db35c25 100644
+--- a/source/hn_rs/src/translate.rs
++++ b/source/hn_rs/src/translate.rs
+@@ -4,9 +4,14 @@
+ //! 作法 (呼び出し側の指定どおり):
+ //! - 訳す順序はキューに入れた順。そのまま1件ずつ送り出す。
+ //! - 送信ごとにインターバル (既定1秒) を空ける。
+-//! - 失敗 (429・HTTPエラー・切断) は再試行する。再試行は最大5回までで、
+-//!   待ち時間は回ごとに倍にする。5回とも失敗したら、その件は空文字で返す
+-//!   (本体の処理は止めない)。
++//! - 失敗は原因で扱いを変える:
++//!   * レート制限 (429): 以降は確実に失敗するので、再試行せず翻訳全体を
++//!     打ち切る (訳せた分とキャッシュは残し、残りは空文字で返す)。
++//!   * それ以外の HTTP エラー (400系) と応答の形の異常: その件だけ即失敗
++//!     (送り直しても無駄)。
++//!   * 切断などの通信エラーと 5xx: 再試行する。最大5回までで、待ち時間は
++//!     回ごとに倍にする。5回とも失敗したら、その件は空文字で返す
++//!     (本体の処理は止めない)。
+ //! - 同じ文は二度訳さない (キャッシュ)。キャッシュはファイルにも残す:
+ //!   $XDG_CACHE_HOME/hn_rs/translate_<言語>.jsonl (無ければ ~/.cache/hn_rs/)
+ //!   へ、訳せるたびに1行ずつ追記する。起動時に読み込むので、途中で止めても
+@@ -17,7 +22,9 @@
+ //!   <pre><code> にフェンスを付けるので、ここではフェンスを境に切り分ける。
+ //! - 地の文の URL は、私用領域の文字で作った番兵に置き換えてから送り、
+ //!   訳文が返ったら元に戻す。番兵が消えたかけらは、URL が壊れるので
+-//!   訳さず原文のままにする。
++//!   訳さず原文のままにする。中国語への翻訳では閉じ側の U+E001 が
++//!   U+E000 に化けて返ることがあるため、復元の判定は閉じ側がどちらの
++//!   文字でもよい。
+ //! - 進み具合は stderr に出す (stdout の JSON を汚さない)。
+ 
+ use crate::api::{fetch_json_status, FetchError};
+@@ -46,6 +53,8 @@ pub struct Translator {
+     pub failed: usize,
+     /// キャッシュから当たった件数
+     pub cache_hits: usize,
++    /// レート制限 (429) で打ち切り済みかどうか
++    aborted: bool,
+ }
+ 
+ /// 訳文の部品列。コードブロック (``` フェンスの中) は訳さずそのまま、
+@@ -88,6 +97,7 @@ impl Translator {
+             translated: 0,
+             failed: 0,
+             cache_hits: 0,
++            aborted: false,
+         }
+     }
+ 
+@@ -184,6 +194,10 @@ impl Translator {
+                 results[job.index] = out;
+             } else {
+                 self.failed += 1;
++                if self.aborted {
++                    eprintln!("[翻訳] レート制限 (429) のため翻訳を打ち切りました ({}/{} 件まで処理、残りは未翻訳)", done, total);
++                    break;
++                }
+                 eprintln!("[翻訳] {}/{} 件目: 再試行{}回でも失敗、空で返します", done, total, MAX_RETRIES);
+             }
+             if done % 10 == 0 || done == total {
+@@ -193,8 +207,11 @@ impl Translator {
+         results
+     }
+ 
+-    /// 1つのかけらを訳す。再試行は最大 MAX_RETRIES 回、待ちは倍々に延ばす。
++    /// 1つのかけらを訳す。失敗の扱いは原因で変える (モジュール冒頭の説明参照)。
+     fn translate_chunk(&mut self, text: &str) -> Option<String> {
++        if self.aborted {
++            return None;
++        }
+         let url = format!(
+             "{}?client=gtx&sl=auto&tl={}&dt=t&q={}",
+             GTX_BASE,
+@@ -210,7 +227,12 @@ impl Translator {
+                     }
+                     return None; // 応答の形が違う場合は送り直しても無駄
+                 }
+-                Err(FetchError::Status(429)) | Err(FetchError::Transport(_)) => {
++                Err(FetchError::Status(429)) => {
++                    // レート制限: 以降は確実に失敗するので全体を打ち切る。
++                    self.aborted = true;
++                    return None;
++                }
++                Err(FetchError::Transport(_)) | Err(FetchError::Status(500..=599)) => {
+                     if attempt == MAX_RETRIES {
+                         return None;
+                     }
+@@ -344,6 +366,11 @@ fn sentinel(i: usize) -> String {
+     format!("\u{E000}{}\u{E001}", i)
+ }
+ 
++/// 中国語などへの翻訳で gtx が閉じ側を U+E000 に変えて返した場合の番兵の姿。
++fn sentinel_mangled(i: usize) -> String {
++    format!("\u{E000}{}\u{E000}", i)
++}
++
+ /// 地の文の中の URL を番兵に置き換える。戻り値は (置換後の文, 元の URL の列)。
+ /// URL の終わりは空白か ) " < > ] ' まで。末尾の句読点 (. , ; : ! ?) は含めない。
+ fn protect_urls(text: &str) -> (String, Vec<String>) {
+@@ -380,20 +407,23 @@ fn protect_urls(text: &str) -> (String, Vec<String>) {
+     (out, urls)
+ }
+ 
+-/// 番兵を元の URL に戻す。
++/// 番兵を元の URL に戻す。閉じ側が U+E000 に化けた姿も戻す。
+ fn restore_urls(text: &str, urls: &[String]) -> String {
+     let mut out = text.to_string();
+     for (i, u) in urls.iter().enumerate() {
+         out = out.replace(&sentinel(i), u);
++        out = out.replace(&sentinel_mangled(i), u);
+     }
+     out
+ }
+ 
+ /// 元のかけらにあった番兵が、訳文にも全部残っているか。
++/// 閉じ側が U+E000 に化けた姿も「残っている」とみなす。
+ fn sentinels_present(original_chunk: &str, translated_chunk: &str, url_count: usize) -> bool {
+     (0..url_count).all(|i| {
+-        let s = sentinel(i);
+-        !original_chunk.contains(&s) || translated_chunk.contains(&s)
++        !original_chunk.contains(&sentinel(i))
++            || translated_chunk.contains(&sentinel(i))
++            || translated_chunk.contains(&sentinel_mangled(i))
+     })
+ }
+ 
+@@ -658,6 +688,16 @@ mod tests {
+         assert!(!sentinels_present(&protected, "番兵なしの訳文", urls.len()));
+     }
+ 
++    #[test]
++    fn sentinel_mangled_closing_still_restores() {
++        // 中国語訳で実際に起きる化け: 閉じ側の U+E001 が U+E000 になって返る
++        let text = "see https://example.com/a ok";
++        let (protected, urls) = protect_urls(text);
++        let mangled = protected.replace('\u{E001}', "\u{E000}");
++        assert!(sentinels_present(&protected, &mangled, urls.len()));
++        assert_eq!(restore_urls(&mangled, &urls), text);
++    }
++
+     #[test]
+     fn lead_trail_split() {
+         assert_eq!(

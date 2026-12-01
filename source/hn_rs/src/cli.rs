@@ -74,6 +74,21 @@ fn opt_f64(args: &[String], name: &str, default: f64) -> f64 {
     default
 }
 
+/// --jobs <n> (並行数、既定1)。--jobs=n 形式も受ける。
+fn jobs_of(args: &[String]) -> usize {
+    for i in 0..args.len() {
+        if args[i] == "--jobs" {
+            if let Some(n) = args.get(i + 1) {
+                return n.parse().unwrap_or(1);
+            }
+        }
+        if let Some(n) = args[i].strip_prefix("--jobs=") {
+            return n.parse().unwrap_or(1);
+        }
+    }
+    1
+}
+
 /// --translate <lang> があれば Translator を作る。--interval は送信間隔 (秒)。
 fn translator(args: &[String]) -> Option<crate::translate::Translator> {
     for i in 0..args.len() {
@@ -81,13 +96,13 @@ fn translator(args: &[String]) -> Option<crate::translate::Translator> {
             if let Some(lang) = args.get(i + 1) {
                 let interval = opt_f64(args, "--interval", 1.0);
                 let use_cache = !args.iter().any(|a| a == "--no-cache");
-                return Some(crate::translate::Translator::new(lang, interval, use_cache));
+                return Some(crate::translate::Translator::new(lang, interval, use_cache).with_jobs(jobs_of(args)));
             }
         }
         if let Some(lang) = args[i].strip_prefix("--translate=") {
             let interval = opt_f64(args, "--interval", 1.0);
             let use_cache = !args.iter().any(|a| a == "--no-cache");
-            return Some(crate::translate::Translator::new(lang, interval, use_cache));
+            return Some(crate::translate::Translator::new(lang, interval, use_cache).with_jobs(jobs_of(args)));
         }
     }
     None
@@ -184,7 +199,7 @@ fn tr_lang(args: &[String]) -> String {
 
 /// アイテムを1件、そのままに近い形で出す。--translate も他のコマンドと同様に使える。
 pub fn cmd_item(args: &[String]) {
-    let pos = positional(args, &["--translate", "--interval", "--format"]);
+    let pos = positional(args, &["--translate", "--interval", "--jobs", "--format"]);
     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
         Some(n) => n,
         None => usage_fail("item", "<id>"),
@@ -275,7 +290,7 @@ fn item_full(it: &Item) -> Value {
 /// スレッド (story + コメント木) を読む。
 /// コメントは深さつきの平らな列で返し、表示は受け取り側で組み立てる。
 pub fn cmd_read(args: &[String]) {
-    let pos = positional(args, &["--max-comments", "--depth", "--translate", "--interval", "--format"]);
+    let pos = positional(args, &["--max-comments", "--depth", "--translate", "--interval", "--jobs", "--format"]);
     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
         Some(n) => n,
         None => usage_fail("read", "<id> [--max-comments N] [--depth N]"),
@@ -400,7 +415,7 @@ pub fn cmd_read(args: &[String]) {
 
 /// 検索 (Algolia)。--sort relevance (既定) | date。
 pub fn cmd_search(args: &[String]) {
-    let pos = positional(args, &["--limit", "--sort", "--translate", "--interval", "--format"]);
+    let pos = positional(args, &["--limit", "--sort", "--translate", "--interval", "--jobs", "--format"]);
     if pos.is_empty() {
         usage_fail("search", "<keyword> [--sort relevance|date] [--limit N]");
     }
@@ -442,7 +457,7 @@ pub fn cmd_search(args: &[String]) {
 
 /// export: read と同じ内容をアーカイブ向けの形で出す (フィールド名を汎用化)。
 pub fn cmd_export(args: &[String]) {
-    let pos = positional(args, &["--max-comments", "--translate", "--interval", "--format"]);
+    let pos = positional(args, &["--max-comments", "--translate", "--interval", "--jobs", "--format"]);
     let id: u64 = match pos.first().and_then(|s| s.parse().ok()) {
         Some(n) => n,
         None => usage_fail("export", "<id> [--max-comments N]"),

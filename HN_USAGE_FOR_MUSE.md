@@ -181,6 +181,7 @@ List, `search`, `read`, `export`, and `item` accept:
 ```
 --translate <lang>    e.g. zh-TW, ja, en
 --interval <seconds>  pause between translation requests (default 1.0)
+--jobs <n>            items translated concurrently (default 1, max 2)
 ```
 
 Behavior:
@@ -188,14 +189,22 @@ Behavior:
 - Translation uses the free Google Translate endpoint
   (`translate.googleapis.com/translate_a/single?client=gtx`), the same
   method as the togetter reader. Source language is auto-detected.
-- Requests are **queued and sent one at a time, in order**, with the
+- Requests are **queued and sent in order**, with the
   interval between sends. For `read`/`export` the order is: story title
   first, then the story text, then (for a poll) its options, then
-  comments one by one in display order.
-- A failed request (HTTP 429, HTTP error, disconnect) is retried up to
-  **5 times** with doubling waits. If it still fails, that item's
-  translated field is left empty and the rest continues — translation
-  problems never fail the whole command.
+  comments one by one in display order. With `--jobs 2`, two items are
+  in flight at once (results still come back in the same order, and
+  the interval between send starts is shared, so sends do not bunch
+  up); values above 2 are treated as 2.
+- Failures are handled by cause. A **rate limit (HTTP 429)** is not
+  retried: everything after it would fail anyway, so translation stops
+  there — items already translated (and the cache) are kept, the rest
+  are left untranslated, and the command still succeeds. Other HTTP
+  errors (4xx) and malformed responses fail only that item, with no
+  retry. Disconnects and 5xx errors are retried up to **5 times** with
+  doubling waits; if an item still fails, its translated field is left
+  empty and the rest continues — translation problems never fail the
+  whole command.
 - Identical texts are translated only once. The cache is also kept on
   disk: `$XDG_CACHE_HOME/hn_rs/translate_<lang>.jsonl` (or
   `~/.cache/hn_rs/...`), one `{"src": ..., "dst": ...}` JSON object per
@@ -209,9 +218,11 @@ Behavior:
 - Code blocks (``` fences) are never sent for translation; they pass
   through unchanged. In prose, URLs are replaced by sentinel markers
   (private-use-area characters around an index) before sending and
-  restored afterwards, so links cannot be mangled. If a marker is lost
-  in a returned chunk, that chunk is kept in the original language
-  instead of risking a broken URL.
+  restored afterwards, so links cannot be mangled. When translating
+  into Chinese, the endpoint may return the closing marker character
+  changed (U+E001 → U+E000); both forms are accepted when restoring.
+  If a marker is lost in a returned chunk, that chunk is kept in the
+  original language instead of risking a broken URL.
 - Progress is printed to **stderr** (`[翻訳] n/total 件 完了 ...`), so
   stdout stays clean JSON.
 - Output gains `title_translated` (lists/search/story), `text_translated`
@@ -220,9 +231,10 @@ Behavior:
   `"translation": {"lang": "zh-TW", "translated": 12, "failed": 1, "cache_hits": 3}`.
 - Expect it to be slow by design: with the default 1-second interval,
   a 100-comment thread takes at least ~100 seconds of translation time,
-  plus retry waits when the endpoint rate-limits. The endpoint is
+  plus retry waits when requests fail transiently. The endpoint is
   rate-sensitive; sustained heavy use from one IP can be refused
-  (HTTP 429) for a while.
+  (HTTP 429) for a while — in that case translation stops early, as
+  described above, and re-running later resumes from the cache.
 
 ## 6. Working patterns
 
